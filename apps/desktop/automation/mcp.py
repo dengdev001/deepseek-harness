@@ -11,14 +11,14 @@ from memory import Memory
 from semantic import Encoder
 
 TOOLS = {
-    "memory_search": ("按关键词或语义检索 ZBrain 长期记忆，可指定时间线。", {
+    "memory_search": ("按关键词或语义检索 Harness 长期记忆，可指定时间线。", {
         "query": {"type":"string"}, "semantic": {"type":"boolean"}, "trace": {"type":"string"}}, []),
     "memory_read": ("读取单条事件的完整原始数据。指定 attachment 可读取原始附件。", {
         "id":{"type":"integer","minimum":1}, "attachment":{"type":"boolean"}}, ["id"]),
-    "memory_remember": ("保存用户明确交给 ZBrain 的业务数据或任务结果。勿提交密码或令牌。", {
+    "memory_remember": ("保存用户明确交给 Harness 的业务数据或任务结果。勿提交密码或令牌。", {
         "name":{"type":"string"}, "data":{}}, ["name","data"]),
     "skills_list": ("列出已审阅的技能名称、目标窗口及版本编号。", {}, []),
-    "skill_schedule": ("安排已保存的技能。工作台按应用授权与敏感操作设置执行。", {
+    "skill_schedule": ("安排已保存的技能。桌面插件按应用授权与敏感操作设置执行。", {
         "skill":{"type":"string"}, "when":{"type":"string"}}, ["skill"]),
 }
 SECRETS = {"password","passwd","secret","token","apikey","privatekey","authorization","密码","令牌","密钥"}
@@ -37,13 +37,18 @@ def safe_data(value):
 class Service:
     """只处理受支持的协议方法。模型可读取记忆、创建排程，授权和紧急停止仅由桌面用户控制。"""
 
-    def __init__(self, db):
+    def __init__(self, db=None):
         self.db = db
         self.trace = uuid4()
         self.encoder = None
 
     def call(self, name, args):
         """输入、返回来源和结果入库，读取附件时按原件引用保存调用历史。"""
+        # MCP 握手和工具清单不依赖数据库。用户可在应用菜单配置连接后直接重试调用。
+        if self.db is None:
+            database = Memory(password=credentials.load())
+            database.initialize()
+            self.db = database
         journal.ingest(self.db)
         _, fields, required = TOOLS[name]
         if set(args)-set(fields) or not set(required).issubset(args):
@@ -77,7 +82,7 @@ class Service:
                     if row["mime"].startswith("image/"):
                         attachment = {"type":"image","mimeType":row["mime"],"data":raw}
                     else:
-                        attachment = {"type":"resource","resource":{"uri":f"zbrain://event/{row['id']}/attachment",
+                        attachment = {"type":"resource","resource":{"uri":f"harness-memory://event/{row['id']}/attachment",
                                       "mimeType":row["mime"],"blob":raw}}
             elif name == "skills_list":
                 data = [{key:str(s[key]) for key in ("id","name","app","title")} for s in self.db.skills()]
@@ -105,7 +110,7 @@ class Service:
             supported = ("2025-11-25","2025-06-18","2025-03-26","2024-11-05")
             version = request["params"]["protocolVersion"]
             result = {"protocolVersion":version if version in supported else supported[0],
-                      "capabilities":{"tools":{}},"serverInfo":{"name":"zbrain-memory","version":"1"}}
+                      "capabilities":{"tools":{}},"serverInfo":{"name":"harness-long-term-memory","version":"1"}}
         elif method == "tools/list":
             result = {"tools":[{"name":name,"description":desc, "inputSchema":{"type":"object","properties":fields,
                        "required":required,"additionalProperties":False}} for name,(desc,fields,required) in TOOLS.items()]}
@@ -126,9 +131,7 @@ def main():
     """标准输出专用于协议帧，使用当前 Windows 用户的本机数据库连接。"""
     sys.stdout.reconfigure(encoding="utf-8")
     sys.stdin.reconfigure(encoding="utf-8")
-    db = Memory(password=credentials.load())
-    db.initialize()
-    service = Service(db)
+    service = Service()
     for line in sys.stdin:
         try:
             reply = service.handle(json.loads(line))

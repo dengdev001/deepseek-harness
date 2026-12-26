@@ -19,13 +19,22 @@ def harness_root():
     raise FileNotFoundError("请编译 Harness，或设置 ZBRAIN_HARNESS_ROOT 指向已构建的项目根目录")
 
 
-def execute(app, title, hwnd, operation, argument, check):
+def execute(app, title, hwnd, operation, argument, check, record_history=True, parent_trace=None):
     """独立连接隔离每次执行，在官方窗口清单再次核对句柄和标题，避免操作同名应用的另一窗口。"""
-    root = harness_root()
-    source = root / "apps/cli/lib/bin.js"
+    # 安装版通过 Electron 的 Node 模式运行随包的官方 CLI；源码测试使用已编译的仓库 CLI。
+    if "ZBRAIN_DESKTOP_CLI" in os.environ:
+        root = Path(__file__).resolve().parent
+        command = [os.environ["ZBRAIN_DESKTOP_EXECUTABLE"], "--expose-internals", os.environ["ZBRAIN_DESKTOP_CLI"]]
+    else:
+        root = harness_root()
+        command = ["node", str(root / "apps/cli/lib/bin.js")]
     env = {**os.environ, "DSH_CUA_CONSENT": "allow",
-           "DSH_HOME": str(Path(os.environ["LOCALAPPDATA"]) / "ZBrain/cua-home")}
+           "DSH_HOME": os.getenv("HARNESS_MEMORY_CUA_HOME") or str(Path(os.environ["LOCALAPPDATA"]) / "ZBrain/cua-home")}
+    if parent_trace:
+        env["HARNESS_MEMORY_PARENT_TRACE"] = str(parent_trace)
     env.pop("PGPASSWORD", None)
+    if "ZBRAIN_DESKTOP_CLI" in os.environ:
+        env["ELECTRON_RUN_AS_NODE"] = "1"
     # 应用路径、标题和按键均为数据。程序模板由本模块固定，不接受自定义脚本。
     prefix = ("var app = await cua.getApp(" + json.dumps(app) + ");"
               "var targets = (await app.getWindows()).filter(w => w.title === " + json.dumps(title) +
@@ -46,7 +55,9 @@ def execute(app, title, hwnd, operation, argument, check):
             "arguments": {"code": code, "description": "ZBrain 桌面操作", "timeoutMs": 30000}}},
     ]
     # 保持 stdin 打开直到服务返回结果，启动和执行共用超时；超时终止本次创建的子进程树。
-    proc = subprocess.Popen(["node", str(source), "--profile", "cua-mcp"], cwd=root, env=env,
+    # 隐私步骤仅由上层保存执行事实，辅助会话不投递按键和窗口内容。
+    overlay = ["--patch", str(Path(__file__).with_name("journal.cordis.yml"))] if record_history else []
+    proc = subprocess.Popen([*command, "--profile", "cua-mcp", *overlay], cwd=root, env=env,
                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                             text=True, encoding="utf-8", creationflags=subprocess.CREATE_NO_WINDOW)
     messages = queue.Queue()

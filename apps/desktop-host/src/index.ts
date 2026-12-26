@@ -59,7 +59,9 @@ async function main(): Promise<void> {
     environment: loadLayeredEnv('dsh'),
     profile: 'desktop',
     resolvedProfile: { profile, installAnchor },
-    patchFiles: [],
+    // 安装版挂载独立叠加层；用户的 desktop profile 和官方默认插件清单均可继续升级。
+    patchFiles: process.platform === 'win32' && process.env.ZBRAIN_DESKTOP_DIR
+      ? [join(process.env.ZBRAIN_DESKTOP_DIR, 'desktop.cordis.yml')] : [],
     args: ['--no-open', '--host', '127.0.0.1', '--port', '0'],
     ...(pnpm === undefined ? {} : {
       packageManager: {

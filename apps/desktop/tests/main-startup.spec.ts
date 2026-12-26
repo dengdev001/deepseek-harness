@@ -28,6 +28,10 @@ vi.mock('../src/shared-texture/main.ts', () => ({
   createDesktopSharedTextures: () => ({ channel: { attach: () => () => false }, reset: sharedTextures.reset, dispose: async () => {} }),
 }))
 
+// 外部 Python 进程由安装包集成测试覆盖，Electron 生命周期单测不启动真实调度器。
+vi.mock('../src/automation.ts', () => ({
+  DesktopAutomation: class { environment = {}; open = vi.fn(); stop = vi.fn() },
+}))
 vi.mock('../src/web-document.ts', () => ({
   serveWebDocument: vi.fn(), forwardWebRequest: vi.fn(),
   removeLegacyHostCookies: harness.removeLegacyHostCookies,
@@ -926,7 +930,9 @@ describe('desktop main startup', () => {
     const menu = applicationMenuItems()
     const visible = menu.filter(item => item.visible !== false)
     expect(visible.map(item => item.role === 'quit' ? 'quit' : item.label ?? item.type)).toEqual([
-      messages.aboutMenu, 'separator', messages.settingsMenu, 'separator', messages.checkUpdatesMenu,
+      messages.aboutMenu, 'separator', messages.settingsMenu,
+      ...platform === 'win32' && process.arch === 'x64' ? [locale === 'en' ? 'Long-term memory' : '长期记忆'] : [],
+      'separator', messages.checkUpdatesMenu,
       ...platform === 'linux' ? [] : [messages.cliCommandMenu],
       'separator', ...packaged ? [] : [messages.reloadPageMenu, messages.restartAppHostMenu],
       messages.toggleDevToolsMenu, 'separator',
@@ -1507,7 +1513,9 @@ describe('desktop main startup', () => {
     expect(() => handler(event, 'application', NaN, 34)).toThrow('invalid popup request')
     const application = handler(event, 'application', 48, 34)
     expect(harness.menu.buildFromTemplate.mock.lastCall![0].map(item => item.label ?? item.type)).toEqual([
-      '关于 DeepSeek Harness', 'separator', '设置…', 'separator', '检查更新…', ...platform === 'win32' ? ['管理 dsh 命令…'] : [],
+      '关于 DeepSeek Harness', 'separator', '设置…',
+      ...platform === 'win32' && process.arch === 'x64' ? ['长期记忆'] : [],
+      'separator', '检查更新…', ...platform === 'win32' ? ['管理 dsh 命令…'] : [],
       'separator', zh.toggleDevToolsMenu, 'separator', platform === 'win32' ? '退出' : '退出 DeepSeek Harness',
     ])
     expect(harness.popup.mock.lastCall![0]).toMatchObject({ window, x: 48, y: 34 })

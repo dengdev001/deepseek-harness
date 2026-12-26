@@ -149,7 +149,7 @@ def demonstration(target):
                                       min(999, (y-box.top)*1000//box.height())]}
 
 
-def apply_step(target, step, check):
+def apply_step(target, step, check, trace):
     """优先走后台 UIA 模式；窗口、按键及坐标操作交给 Harness 官方原生提供方。"""
     root = current(target)
     op = step["op"]
@@ -166,4 +166,5 @@ def apply_step(target, step, check):
         else:
             pattern.SetValue(step["value"])
         return {"provider": "Windows UI Automation", "dispatched": True}
-    return native.execute(target["app"], target["title"], target["hwnd"], op, step.get("key", step.get("point")), check)
+    return native.execute(target["app"], target["title"], target["hwnd"], op, step.get("key", step.get("point")), check,
+                          record_history=not step.get("private", False), parent_trace=trace)

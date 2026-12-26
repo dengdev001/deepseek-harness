@@ -1,11 +1,11 @@
-"""将专用 Harness profile 的会话消息、工具参数、结果和附件导入 PostgreSQL，断线或崩溃后可重放收件箱。"""
+"""将装有长期记忆插件的会话消息、工具参数、结果和附件导入 PostgreSQL，断线或崩溃后可重放收件箱。"""
 import hashlib
 import json
 import mimetypes
 import os
 import re
 from pathlib import Path
-from uuid import NAMESPACE_URL, uuid5
+from uuid import NAMESPACE_URL, UUID, uuid5
 from psycopg.types.json import Jsonb
 
 DIGEST = re.compile(r"sha256:([0-9a-f]{64})")
@@ -60,12 +60,15 @@ def import_files(db, c):
         c.commit()
 
 
-def ingest(db, folder=None):
+def ingest(db, folder=None, wait=False):
     """唯一来源键与业务记录同事务写入；提交后才移除收件箱文件，重复导入不会制造第二条记录。"""
     folder = Path(folder or os.getenv("ZBRAIN_INBOX") or Path(os.environ["LOCALAPPDATA"])/"ZBrain/studio/inbox")
     # 并发的 MCP 客户端或工作台可能同时刷新收件箱，数据库事务锁限定每批只有一个消费者。
     with db.connect() as c:
-        if not c.execute("SELECT pg_try_advisory_lock(1820532103) AS ok").fetchone()["ok"]:
+        # 用户导出时等待正在消费的事务，以完整纳入点击导出前已收到的本地事件。
+        if wait:
+            c.execute("SELECT pg_advisory_lock(1820532103)")
+        elif not c.execute("SELECT pg_try_advisory_lock(1820532103) AS ok").fetchone()["ok"]:
             return 0
         paths = sorted(folder.glob("*.json"), key=lambda p: p.stat().st_mtime_ns)
         consumed = []
@@ -74,7 +77,18 @@ def ingest(db, folder=None):
             home = Path(packet["home"])
             event, session = packet["event"], packet["session"]
             trace = uuid5(NAMESPACE_URL, f"zbrain:{home}:{session}")
-            origin = (trace, int(event["seq"]))
+            if "receipt" in packet:
+                # 技能回放通过独立 CUA 子会话执行，原生步骤沿用父任务时间线。
+                if packet.get("parentTrace"):
+                    trace = UUID(packet["parentTrace"])
+                claim = c.execute("""INSERT INTO native_receipts(receipt) VALUES (%s)
+                                     ON CONFLICT DO NOTHING RETURNING seq""", (packet["receipt"],)).fetchone()
+                if claim is None:
+                    consumed.append(path)
+                    continue
+                origin = (trace, -claim["seq"])
+            else:
+                origin = (trace, int(event["seq"]))
             claim = c.execute("""INSERT INTO harness_events(trace,seq) VALUES (%s,%s)
                                  ON CONFLICT DO NOTHING RETURNING seq""",origin).fetchone()
             if claim:

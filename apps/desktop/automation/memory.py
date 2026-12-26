@@ -29,6 +29,10 @@ class Memory:
         """首次运行建立扩展和表；事务锁避免两个窗口同时迁移。"""
         with self.connect() as c:
             c.execute("SELECT pg_advisory_xact_lock(1820532101)")
+            # 已完成迁移时只读版本号，日常管理请求无需再次对事件表申请 DDL 锁。
+            if c.execute("SELECT to_regclass('zbrain_desktop.migrations') AS table_name").fetchone()["table_name"]:
+                if c.execute("SELECT 1 FROM migrations WHERE version=3").fetchone():
+                    return
             c.execute(Path(__file__).with_name("schema.sql").read_text(encoding="utf-8"))
 
     def write(self, c, trace, app, kind, body, image=None, mime="image/png"):

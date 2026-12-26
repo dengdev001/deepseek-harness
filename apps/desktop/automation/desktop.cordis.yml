@@ -1,0 +1,13 @@
+# 由 Electron 为当前安装解析 Python 与资源路径；观察器记录正式 desktop 会话。
+- insert:
+    - id: harness-long-term-memory
+      name: ./journal.cjs
+      config: { worker: true }
+    - id: long-term-memory-tools
+      name: '@deepseek-ai/dsh-mcp-client'
+      config:
+        serverName: memory
+        transport: stdio
+        command: !!js process.env.ZBRAIN_DESKTOP_PYTHON
+        cwd: !!js process.env.ZBRAIN_DESKTOP_DIR
+        args: ['-I', '-X', 'utf8', 'entry.py', 'mcp']

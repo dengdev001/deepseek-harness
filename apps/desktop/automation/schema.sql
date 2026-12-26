@@ -48,3 +48,10 @@ BEGIN
     END IF;
 END $$;
 INSERT INTO migrations(version) VALUES (2) ON CONFLICT DO NOTHING;
+
+-- 跨数据库交换时保留不可变的公开编号；本库自增编号继续服务已有会话及查询。
+ALTER TABLE events ADD COLUMN IF NOT EXISTS memory_id uuid NOT NULL DEFAULT gen_random_uuid();
+CREATE UNIQUE INDEX IF NOT EXISTS events_memory_id ON events(memory_id);
+-- 原生操作没有 Harness 会话序号；首次落库即分配负序号，重放时复用首次接收凭证。
+CREATE TABLE IF NOT EXISTS native_receipts(receipt uuid PRIMARY KEY, seq bigint GENERATED ALWAYS AS IDENTITY UNIQUE);
+INSERT INTO migrations(version) VALUES (3) ON CONFLICT DO NOTHING;

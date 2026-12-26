@@ -10,7 +10,20 @@ from pathlib import Path
 from uuid import uuid4
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
+# 直接验证指定或最近一次构建的 Harness 安装目录。所有被测自动化模块均从发行目录导入。
+if len(sys.argv) == 2:
+    executable = Path(sys.argv[1]).resolve(strict=True)
+else:
+    builds = ROOT.parent / ".desktop-build/targets/win-x64/tk-builds"
+    executable = next(iter(sorted(builds.glob("*/win-unpacked/DeepSeek Harness.exe"), reverse=True)), None)
+    if executable is None:
+        raise SystemExit("请先使用 Windows 编译工具打包 DeepSeek Harness")
+resources = executable.parent / "resources"
+extension = resources / "automation"
+os.environ.update({"ZBRAIN_DESKTOP_EXECUTABLE":str(executable),"ZBRAIN_DESKTOP_DIR":str(extension),
+                   "ZBRAIN_DESKTOP_CLI":str(resources/"app.asar/dsh/node_modules/@deepseek-ai/dsh-desktop-host/lib/cli.js"),
+                   "ZBRAIN_DESKTOP_PYTHON":str(resources/"runtime/primary-runtime/dependencies/python/python.exe")})
+sys.path[:0] = [str(extension), str(extension/"vendor")]
 import psycopg
 from psycopg import sql
 
@@ -131,4 +144,5 @@ def main():
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="zbrain-smoke-inbox-") as inbox:
         os.environ["ZBRAIN_INBOX"] = inbox
+        os.environ["HARNESS_MEMORY_CUA_HOME"] = str(Path(inbox)/"cua-home")
         main()

@@ -1,4 +1,4 @@
-"""ZBrain Windows 桌面工作台。Tk 线程负责界面，桌面执行、OCR 和向量索引分别在后台运行。"""
+"""预装插件的按需技能窗口。Tk 线程负责演示与排程，长期记忆由宿主插件单独管理。"""
 import json
 import queue
 import threading
@@ -8,15 +8,11 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, simpledialog, ttk
 from uuid import uuid4
 
-import psycopg
 import uiautomation as ui
 
-import credentials
 import desktop
-import journal
-from memory import Memory
-from runtime import Runtime, Stopped
-from semantic import Encoder, install
+from runtime import Runtime
+from semantic import Encoder
 
 
 def selected(tree):
@@ -57,41 +53,38 @@ class Studio:
         self.worker_input, self.messages = queue.Queue(), queue.Queue()
         self.closing = threading.Event()
         self.encoder = None
-        self.before = self.filter_trace = None
         self.desktop_lock = memory.connect()
         if not self.desktop_lock.execute("SELECT pg_try_advisory_lock(1820532102) AS ok").fetchone()["ok"]:
             self.desktop_lock.close()
-            raise RuntimeError("本数据库已有 ZBrain 工作台在执行桌面任务")
+            raise RuntimeError("本数据库正执行桌面任务，请在任务结束后打开演示面板")
         self.desktop_lock.commit()
         self.rt.recover()
         with memory.connect() as c:
             if c.execute("SELECT paused FROM control_state WHERE singleton").fetchone()["paused"]:
                 self.rt.stopped.set()
-        root.title("ZBrain 智能桌面自动化")
+        root.title("DeepSeek Harness · 桌面技能")
         root.geometry("1040x690")
         root.minsize(840, 560)
         outer = ttk.Frame(root, padding=14)
         outer.pack(fill="both", expand=True)
         head = ttk.Frame(outer)
         head.pack(fill="x")
-        ttk.Label(head, text="ZBrain · 桌面自动化", font=("Microsoft YaHei UI", 16, "bold")).pack(side="left")
+        ttk.Label(head, text="桌面技能", font=("Microsoft YaHei UI", 16, "bold")).pack(side="left")
         self.stop_button = self.button(head, "恢复执行" if self.rt.stopped.is_set() else "紧急停止  F12", self.toggle_stop, "right")
         self.status = tk.StringVar(value="选择目标窗口，授权后即可观察或演示。")
         tabs = ttk.Notebook(outer)
         tabs.pack(fill="both", expand=True, pady=10)
         panels = []
-        for name in ("窗口与演示", "技能与任务", "长期记忆"):
+        for name in ("窗口与演示", "技能与任务"):
             panel = ttk.Frame(tabs, padding=10)
             tabs.add(panel, text=name)
             panels.append(panel)
         self.desktop_panel(panels[0])
         self.jobs_panel(panels[1])
-        self.memory_panel(panels[2])
         ttk.Label(outer, textvariable=self.status, wraplength=950).pack(anchor="w")
         self.refresh_windows()
         self.refresh_jobs()
-        self.search()
-        self.threads = [threading.Thread(target=fn, daemon=True) for fn in (self.worker, self.indexer, self.watch_stop, self.import_sessions)]
+        self.threads = [threading.Thread(target=fn, daemon=True) for fn in (self.worker, self.watch_stop)]
         for thread in self.threads:
             thread.start()
         self.root.after(50, self.poll)
@@ -162,26 +155,7 @@ class Studio:
         self.jtree = table(panel, [("技能", 250), ("运行状态", 100), ("到期时间", 190), ("任务编号", 260)])
         line = self.row(panel)
         self.button(line, "取消排队任务", self.cancel)
-        self.button(line, "查看任务记忆", lambda: self.timeline(selected(self.jtree)))
         ttk.Label(panel, text="时间示例 2027-01-15 09:30。保持工作台运行，同一桌面的任务按到期顺序执行。").pack(anchor="w")
-
-    def memory_panel(self, panel):
-        """关键词、语义及单任务时间线共用一个原始数据浏览入口。"""
-        line = self.row(panel)
-        ttk.Label(line, text="搜索记忆").pack(side="left")
-        self.query = ttk.Entry(line, width=46)
-        self.query.pack(side="left", fill="x", expand=True, padx=6)
-        self.query.bind("<Return>", lambda _: self.search())
-        self.button(line, "原文搜索", self.search)
-        self.button(line, "语义搜索", lambda: self.search(semantic=True))
-        self.button(line, "显示全部", self.clear_search)
-        self.mtree = table(panel, [("时间", 150), ("记录类型", 95), ("应用", 125), ("内容摘要", 460)])
-        self.mtree.bind("<Double-1>", lambda _: self.detail())
-        line = self.row(panel)
-        self.button(line, "查看原文 / 附件", self.detail)
-        self.button(line, "同一时间线", lambda: self.timeline(self.db.detail(int(selected(self.mtree)))["trace"]))
-        self.button(line, "更早的记录", lambda: self.search(older=True))
-        self.tabs = panel.master
 
     def refresh_windows(self):
         """重新列举当前窗口，保留仍存在的精确选择。"""
@@ -322,7 +296,7 @@ class Studio:
         query = simpledialog.askstring("按描述找技能", "想完成什么任务？")
         if query:
             if not self.encoder:
-                raise ValueError("语义模型尚未就绪")
+                self.encoder = Encoder()
             rows = self.db.search(vector=self.encoder.query(query), kind="技能学习", limit=1)
             if not rows:
                 raise ValueError("尚无已建立向量索引的技能")
@@ -350,64 +324,6 @@ class Studio:
             raise ValueError("请选择待执行任务。执行中请使用紧急停止。")
         self.db.cancel_queued(job)
         self.refresh_jobs()
-
-    def search(self, semantic=False, older=False):
-        """按时间倒序翻页，语义检索展示最接近的 100 项。"""
-        query = self.query.get().strip()
-        vector = None
-        if semantic:
-            if not self.encoder or not query:
-                raise ValueError("请等待模型加载完毕并输入搜索描述")
-            vector = self.encoder.query(query)
-        if older and self.before is None:
-            raise ValueError("当前结果没有可按时间翻页的记录")
-        rows = self.db.search(query, vector, self.filter_trace, self.before if older else None)
-        self.mtree.delete(*self.mtree.get_children())
-        for row in rows:
-            self.mtree.insert("", "end", iid=row["id"], values=(row["occurred_at"].astimezone().strftime("%m-%d %H:%M:%S"),
-                              row["kind"], Path(row["app"]).name, row["preview"].replace("\n"," ")))
-        self.before = rows[-1]["id"] if rows and not semantic else None
-        self.status.set(f"找到 {len(rows)} 条记忆" + ("（当前页）" if rows else "，可调整查询条件"))
-
-    def clear_search(self):
-        """恢复跨应用时间顺序浏览。"""
-        self.filter_trace = None
-        self.query.delete(0, "end")
-        self.search()
-
-    def timeline(self, trace):
-        """可从任意事件或任务定位到同一条完整执行时间线。"""
-        self.filter_trace = trace
-        self.query.delete(0, "end")
-        self.tabs.select(2)
-        self.search()
-
-    def detail(self):
-        """呈现完整原文、时间及任务归属，可将保存的原始附件导出到选定位置。"""
-        data = self.db.detail(int(selected(self.mtree)))
-        top = tk.Toplevel(self.root)
-        top.title(f"记忆 #{data['id']} · {data['kind']}")
-        top.geometry("780x540")
-        ttk.Label(top, text=f"{data['occurred_at']}  ·  {data['app']}\n时间线 {data['trace']}").pack(anchor="w", padx=8)
-        text = tk.Text(top, wrap="word", padx=8, pady=8)
-        text.pack(fill="both", expand=True)
-        text.insert("1.0", json.dumps(data["body"], ensure_ascii=False, indent=2))
-        text.configure(state="disabled")
-        if data["image"] is not None:
-            def export():
-                """手动选取导出位置，避免把历史附件路径作为写入路径。"""
-                dest = filedialog.asksaveasfilename(parent=top, initialfile=data["body"].get("name", f"window-{data['id']}.png"))
-                if dest:
-                    Path(dest).write_bytes(data["image"])
-                    self.db.record(data["trace"], data["app"], "导出附件", {"source_event": data["id"], "destination": dest})
-            self.button(top, "导出原始附件", export)
-            if data["kind"] == "窗口截图":
-                from PIL import Image, ImageTk
-                from io import BytesIO
-                picture = Image.open(BytesIO(data["image"]))
-                picture.thumbnail((740, 340))
-                top.preview = ImageTk.PhotoImage(picture)
-                ttk.Label(top, image=top.preview).pack()
 
     def toggle_stop(self):
         """恢复必须由用户显式触发；停止状态同紧急事件一起持久化。"""
@@ -474,27 +390,6 @@ class Studio:
                     self.messages.put(("error", str(error)))
                     self.closing.wait(2)
 
-    def indexer(self):
-        """索引故障只影响语义排序，已提交的原始数据仍可按原文检索。"""
-        try:
-            install()
-            self.encoder = Encoder()
-            while not self.closing.is_set():
-                if not self.db.index_one(self.encoder):
-                    self.closing.wait(2)
-        except Exception as error:
-            self.messages.put(("error", f"向量索引已暂停：{error}"))
-
-    def import_sessions(self):
-        """不依赖模型的独立入库循环，暂时无法连接数据库时保留磁盘事件等待恢复。"""
-        while not self.closing.is_set():
-            try:
-                if journal.ingest(self.db):
-                    continue
-            except Exception as error:
-                self.messages.put(("error", f"Harness 事件尚待入库：{error}"))
-            self.closing.wait(2)
-
     def poll(self):
         """主线程处理消息及用户显式开始的鼠标演示。"""
         try:
@@ -560,31 +455,3 @@ class Studio:
             self.desktop_lock.close()
             self.root.destroy()
         finish()
-
-
-def main():
-    """启动时验证本机数据库，首次认证成功后可为当前 Windows 用户保存密码。"""
-    root = tk.Tk()
-    root.withdraw()
-    try:
-        db = Memory(password=credentials.load())
-        try:
-            db.initialize()
-        except psycopg.OperationalError:
-            password = simpledialog.askstring("本机 PostgreSQL", "数据库密码（127.0.0.1）", show="*", parent=root)
-            if password is None:
-                root.destroy()
-                return
-            db = Memory(password=password)
-            db.initialize()
-            credentials.save(password)
-        Studio(root, db)
-        root.deiconify()
-        root.mainloop()
-    except Exception as error:
-        messagebox.showerror("ZBrain 启动失败", str(error), parent=root)
-        root.destroy()
-
-
-if __name__ == "__main__":
-    main()

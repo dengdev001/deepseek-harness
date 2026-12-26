@@ -1,5 +1,6 @@
 /** Shared CUA tool execution, application consent, and object-runtime integration. */
 import { join } from 'node:path'
+import { randomUUID } from 'node:crypto'
 import { Buffer } from 'node:buffer'
 import { tmpdir } from 'node:os'
 import { withFileLock } from '@deepseek-ai/dsh-atomic-write'
@@ -175,6 +176,8 @@ function callerCancelled(error: NativeError): Error {
 }
 
 interface CuaExecution extends ToolExecution {
+  /** 仅有历史订阅时传入，用于关联原生操作的各阶段。 */
+  operationId?: string
   agent: Agent
   nativeClient: NativeClient
   coordinates: CuaCoordinates
@@ -397,7 +400,8 @@ function installCuaRuntime(ctx: Context, config: CuaConfig, backend: CuaBackend,
       const windowId = 'windowId' in params ? params.windowId : undefined
       const finished = Promise.withResolvers<Awaited<CuaOperationSubmitEvent['finished']>>()
       let reported: Awaited<CuaOperationSubmitEvent['finished']> = {}
-      const submitted: CuaOperationSubmitEvent = { sessionId, method, finished: finished.promise,
+      const correlation = execution.operationId ? { operationId: execution.operationId } : {}
+      const submitted: CuaOperationSubmitEvent = { sessionId, method, ...correlation, finished: finished.promise,
         ...application && { target: { appId: application.id, appName: application.name, ...windowId !== undefined && { windowId } } },
         ...useSystemInput !== undefined && { useSystemInput } }
       try { ctx.emit('cua/operation-submit', submitted) }
@@ -407,7 +411,7 @@ function installCuaRuntime(ctx: Context, config: CuaConfig, backend: CuaBackend,
       const observePrepare: NativePrepareObserver = async ({ pointer }) => {
         const input = pointer ? { type: 'pointer' as const, ...pointer } : keyboardInput(method, params)
         try {
-          await ctx.parallel('cua/operation-prepare', { sessionId, method, ...windowId !== undefined && { windowId }, ...input && { input } })
+          await ctx.parallel('cua/operation-prepare', { sessionId, method, ...correlation, ...windowId !== undefined && { windowId }, ...input && { input } })
         } catch (error) { ctx.logger.warn('cua/operation-prepare listener failed: %s', error) }
       }
       const observed = ctx.events.dispatch('parallel', ['cua/operation-prepare']).length ? observePrepare : undefined
@@ -544,15 +548,19 @@ function installCuaRuntime(ctx: Context, config: CuaConfig, backend: CuaBackend,
       async execute(args, execution) {
         const request = parseRequest(requestSchema, args)
         const agent = executionAgent(execution)
-        execution.signal.throwIfAborted()
-        lifetime.signal.throwIfAborted()
-        const owner = ownerFor(agent)
-        const inputOwner = await heldInputs?.ready(agent)
-        const signal = AbortSignal.any([
-          execution.signal, lifetime.signal, owner.signal, ...inputOwner ? [inputOwner.controller.signal] : [],
-        ])
-        signal.throwIfAborted()
+        // 仅当宿主安装历史插件时分配编号。请求先落盘，再进入授权和原生派发。
+        const history = ctx.events.dispatch('parallel', ['cua/operation-history']).length
+          ? { sessionId: agent.id, callId: execution.callId, operationId: randomUUID(), method: request.method } : undefined
+        if (history) await ctx.parallel('cua/operation-history', { ...history, phase: 'requested', data: request.params })
         const operation = (async () => {
+          execution.signal.throwIfAborted()
+          lifetime.signal.throwIfAborted()
+          const owner = ownerFor(agent)
+          const inputOwner = await heldInputs?.ready(agent)
+          const signal = AbortSignal.any([
+            execution.signal, lifetime.signal, owner.signal, ...inputOwner ? [inputOwner.controller.signal] : [],
+          ])
+          signal.throwIfAborted()
           const previous = clients.get(agent)?.nativeClient
           if (previous?.disposed) {
             try { await previous.dispose() } catch (error) {
@@ -579,7 +587,7 @@ function installCuaRuntime(ctx: Context, config: CuaConfig, backend: CuaBackend,
             ? undefined : systemInputControl?.resolve(agent, 'useSystemInput' in request.params && request.params.useSystemInput === true)
           if (route?.prepare) coordinates.parameters(request)
           const dispatch = async (signal: AbortSignal) => {
-            const scoped = { ...execution, agent, signal, nativeClient, coordinates }
+            const scoped = { ...execution, agent, signal, nativeClient, coordinates, ...history && { operationId: history.operationId } }
             const result = await callNative(request, scoped, route?.useSystemInput, followsPress)
             signal.throwIfAborted()
             return result
@@ -615,8 +623,13 @@ function installCuaRuntime(ctx: Context, config: CuaConfig, backend: CuaBackend,
         })()
         pending.set(operation, agent)
         try {
-          return await operation
+          const result = await operation
+          if (history) await ctx.parallel('cua/operation-history', { ...history, phase: 'returned', data: result })
+          return result
         } catch (error) {
+          if (history) await ctx.parallel('cua/operation-history', { ...history, phase: 'failed', data: {
+            message: error instanceof Error ? error.message : String(error), code: error instanceof NativeError ? error.code : null,
+          } })
           if (execution.signal.aborted && error instanceof NativeError && error.code === 'NATIVE_CANCELLED') throw callerCancelled(error)
           throw error
         } finally {

@@ -93,7 +93,7 @@ class Runtime:
                     if not approved:
                         raise Stopped("用户拒绝本次操作")
                 self.check(target)
-                result = desktop.apply_step(target, step, lambda: self.check(target))
+                result = desktop.apply_step(target, step, lambda: self.check(target), trace)
                 if private:
                     result = {"dispatched": True, "private": True}
                 self.memory.record(trace, app, "操作已派发", {"request": intent, "result": result})

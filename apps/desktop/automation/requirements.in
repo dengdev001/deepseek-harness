@@ -4,6 +4,3 @@ uiautomation==2.0.29
 Pillow==12.3.0
 onnxruntime==1.24.4
 tokenizers==0.22.2
-# 工作台的目录发行版随同 Python 依赖一起锁定，使独立 ZBrain 提交可以从干净检出构建。
-pyinstaller==6.16.0
-pyinstaller-hooks-contrib==2026.11

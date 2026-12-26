@@ -1,0 +1,4 @@
+# 原生 CUA 辅助进程只订阅事件，归档由同一桌面宿主处理。
+- insert:
+    - id: harness-long-term-memory
+      name: ./journal.cjs

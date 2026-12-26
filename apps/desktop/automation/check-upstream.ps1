@@ -2,7 +2,7 @@
 # 本命令不会移动分支，也不会改动日常使用的暂存区或工作区。
 param([switch]$SkipFetch)
 $ErrorActionPreference = 'Stop'
-$root = Split-Path -Parent $PSScriptRoot
+$root = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../../..')).Path
 function Invoke-Git([string[]]$Arguments) {
     $output = & git -C $root @Arguments
     if ($LASTEXITCODE -ne 0) { throw "Git failed: $($Arguments[0])" }
@@ -19,7 +19,7 @@ try {
     $env:GIT_INDEX_FILE = $indexPath
     Invoke-Git @('read-tree','HEAD')
     Invoke-Git @('add','-u','--','.')
-    Invoke-Git @('add','--','zbrain')
+    Invoke-Git @('add','--','apps/desktop/automation','apps/desktop/src/automation.ts')
     if (Test-Path -LiteralPath (Join-Path $root 'alltools')) { Invoke-Git @('add','--','alltools') }
     $tree = Invoke-Git @('write-tree')
     $preview = Invoke-Git @('commit-tree',$tree,'-p','HEAD','-m','Temporary ZBrain upstream merge preview')

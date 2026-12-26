@@ -1,4 +1,5 @@
 /** Native application objects independent of evaluator ownership and persistence. */
+import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { Branded } from '@deepseek-ai/dsh-brand'
 import type { ContextFormed } from '@deepseek-ai/dsh-llm'
@@ -20,6 +21,8 @@ declare module '@deepseek-ai/dsh-llm' {
 export interface CuaOperationSubmitEvent {
   /** Session whose Agent submitted the operation. */
   readonly sessionId: Agent['id']
+  /** 预装记忆插件启用时关联同一操作的请求、派发、实际输入和返回值。 */
+  readonly operationId?: string
   /** Operation named by the native request. */
   readonly method: CuaOperation['method']
   /** Application selected by the operation's application handle; omitted when the arguments carry no handle. */
@@ -69,6 +72,8 @@ export type CuaOperationInput =
 export interface CuaOperationPrepareEvent {
   /** Session whose Agent submitted the operation. */
   readonly sessionId: Agent['id']
+  /** 预装记忆插件启用时关联同一操作的请求、派发、实际输入和返回值。 */
+  readonly operationId?: string
   /** Operation named by the native request. */
   readonly method: CuaOperation['method']
   /** Provider-issued window identifier from the operation's arguments; omitted when they name no window. */
@@ -82,6 +87,11 @@ export interface CuaOperationPrepareEvent {
 
 declare module '@deepseek-ai/cordis' {
   interface Events {
+    /** 已解析的电脑操作及其实际返回或错误；同一操作编号贯穿多个阶段，包括模型程序内部未显式展示的调用。 */
+    'cua/operation-history'(event: {
+      sessionId: Agent['id']; callId: string; operationId: string; method: CuaOperation['method']
+      phase: 'requested' | 'returned' | 'failed'; data: JsonValue | CuaOperation['params'] | { data: string; attachment: ImageAttachmentRef }
+    }): void | Promise<void>
     /**
      * An Agent's CUA operation is submitted to the native client, inside or outside a turn; the native helper then
      * validates it and resolves its target. Emitted once for each Agent-submitted native operation, after application
