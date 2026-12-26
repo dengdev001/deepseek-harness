@@ -7080,6 +7080,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [{ name: 'ref', description: 'the reference whose stored value changed.' }],
   },
   {
+    name: 'cua/operation-history',
+    mode: 'parallel',
+    signature: '\'cua/operation-history\'(event: { sessionId: Agent[\'id\']; callId: string; operationId: string; method: CuaOperation[\'method\']; phase: \'requested\' | \'returned\' | \'failed\'; data: JsonValue | CuaOperation[\'params\'] | { data: string; attachment: ImageAttachmentRef } }): void | Promise<void>',
+    summary: '记录已解析的电脑操作请求及其返回值或错误，包含模型程序内部调用的操作。 同一操作的各阶段共用操作编号。请求阶段等待订阅者完成后再进入授权和原生派发。',
+    description: '记录已解析的电脑操作请求及其返回值或错误，包含模型程序内部调用的操作。 同一操作的各阶段共用操作编号。请求阶段等待订阅者完成后再进入授权和原生派发。',
+    parameters: [{ name: 'event', description: '会话编号、工具调用编号、操作编号、方法、阶段及该阶段的参数、结果或错误。' }],
+  },
+  {
     name: 'cua/operation-prepare',
     mode: 'parallel',
     signature: '\'cua/operation-prepare\'(event: CuaOperationPrepareEvent): Promise<void> | void',
@@ -8801,11 +8809,11 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'CuaOperationPrepareEvent',
-    declaration: 'export interface CuaOperationPrepareEvent {\n    readonly sessionId: Agent[\'id\'];\n    readonly method: CuaOperation[\'method\'];\n    readonly windowId?: string;\n    readonly input?: CuaOperationInput;\n}',
+    declaration: 'export interface CuaOperationPrepareEvent {\n    readonly sessionId: Agent[\'id\'];\n    readonly operationId?: string;\n    readonly method: CuaOperation[\'method\'];\n    readonly windowId?: string;\n    readonly input?: CuaOperationInput;\n}',
   },
   {
     name: 'CuaOperationSubmitEvent',
-    declaration: 'export interface CuaOperationSubmitEvent {\n    readonly sessionId: Agent[\'id\'];\n    readonly method: CuaOperation[\'method\'];\n    readonly target?: {\n        readonly appId: CuaApplicationId;\n        readonly appName: string;\n        readonly windowId?: string;\n    };\n    readonly useSystemInput?: boolean;\n    readonly finished: Promise<{\n        readonly windowId?: string;\n    }>;\n}',
+    declaration: 'export interface CuaOperationSubmitEvent {\n    readonly sessionId: Agent[\'id\'];\n    readonly operationId?: string;\n    readonly method: CuaOperation[\'method\'];\n    readonly target?: {\n        readonly appId: CuaApplicationId;\n        readonly appName: string;\n        readonly windowId?: string;\n    };\n    readonly useSystemInput?: boolean;\n    readonly finished: Promise<{\n        readonly windowId?: string;\n    }>;\n}',
   },
   {
     name: 'CuaPermissionProcess',

@@ -446,6 +446,8 @@ export const LINK_MAP: Readonly<Record<string, string>> = {
   CuaSessionAppStatus: 'computer-use.md',
   CuaSystemPermission: 'computer-use.md',
   CuaSystemPermissionState: 'computer-use.md',
+  // 操作历史事件引用的请求方法和参数由计算机操作子系统说明。
+  CuaOperation: 'computer-use.md',
   CuaOperationInput: 'computer-use.md',
   CuaOperationPrepareEvent: 'computer-use.md',
   CuaOperationSubmitEvent: 'computer-use.md',

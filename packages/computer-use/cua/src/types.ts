@@ -87,9 +87,14 @@ export interface CuaOperationPrepareEvent {
 
 declare module '@deepseek-ai/cordis' {
   interface Events {
-    /** 已解析的电脑操作及其实际返回或错误；同一操作编号贯穿多个阶段，包括模型程序内部未显式展示的调用。 */
+    /**
+     * 记录已解析的电脑操作请求及其返回值或错误，包含模型程序内部调用的操作。
+     * 同一操作的各阶段共用操作编号。请求阶段等待订阅者完成后再进入授权和原生派发。
+     * @param event - 会话编号、工具调用编号、操作编号、方法、阶段及该阶段的参数、结果或错误。
+     * @mode parallel
+     */
     'cua/operation-history'(event: {
-      sessionId: Agent['id']; callId: string; operationId: string; method: CuaOperation['method']
+      sessionId: Agent['id']; callId: string; operationId: string; method: CuaOperation['method'];
       phase: 'requested' | 'returned' | 'failed'; data: JsonValue | CuaOperation['params'] | { data: string; attachment: ImageAttachmentRef }
     }): void | Promise<void>
     /**

@@ -12,6 +12,8 @@ The CUA provider owns `ctx.cuaAccess` for system-permission status, explicit sys
 
 Host plugins observe CUA operations through the [`cua/*` events](#cua-events). `cua/operation-submit` carries a `CuaOperationSubmitEvent` for each native request of an operation: `sessionId` and `method` name the Session and the operation; `target` names the application that consent admitted and, when the arguments name one, the provider-issued window; `useSystemInput` reports the input route of the operations that accept it; its `finished` Promise resolves when the native request settles, whether it succeeded, failed or was cancelled, and carries the window that a successful `activate` or `show` reports. `cua/operation-prepare` carries a `CuaOperationPrepareEvent` for each request that passed the native helper's checks, while the event has a listener: the operation, the window it names, and its pointer, key or text input. The helper waits for the listeners only before pointer input; the text of `typeText` and `paste` reaches every listener and can contain secrets.
 
+When a Host plugin subscribes to `cua/operation-history`, it receives each parsed `CuaOperation` with its method and parameters before authorization, followed by the result or error. The `operationId` links these stages with any submit and prepare events. The [Windows x64 memory plugin](../../apps/desktop/automation/README.md) uses this ID to group operations within a session.
+
 | Permission type | Meaning |
 |---|---|
 | `CuaApplicationId`, `CuaApplicationGrant` | A platform-provided application identity and its displayed saved decision. |
@@ -267,6 +269,26 @@ Source: [`packages/computer-use/cua/src/tool-registration.ts`](../../packages/co
 <a id="cua-events"></a>
 
 ### `cua/*` events
+
+<a id="cuaoperation-history--parallel"></a>
+
+#### `cua/operation-history` — parallel
+
+记录已解析的电脑操作请求及其返回值或错误，包含模型程序内部调用的操作。 同一操作的各阶段共用操作编号。请求阶段等待订阅者完成后再进入授权和原生派发。
+
+```ts cordis-catalog
+/**
+ * 记录已解析的电脑操作请求及其返回值或错误，包含模型程序内部调用的操作。
+ * 同一操作的各阶段共用操作编号。请求阶段等待订阅者完成后再进入授权和原生派发。
+ * @param event - 会话编号、工具调用编号、操作编号、方法、阶段及该阶段的参数、结果或错误。
+ * @mode parallel
+ */
+'cua/operation-history'(event: { sessionId: Agent['id']; callId: string; operationId: string; method: CuaOperation['method']; phase: 'requested' | 'returned' | 'failed'; data: JsonValue | CuaOperation['params'] | { data: string; attachment: ImageAttachmentRef } }): void | Promise<void>
+```
+
+Types: [Agent](core.md) · [ImageAttachmentRef](attachment.md)
+
+Source: [`packages/computer-use/cua/src/types.ts`](../../packages/computer-use/cua/src/types.ts)
 
 <a id="cuaoperation-prepare--parallel"></a>
 
