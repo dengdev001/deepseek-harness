@@ -94,6 +94,9 @@ describe('installer preparation preserves application dependencies', () => {
       expect(appInfo.companyName).toBe('Hangzhou DeepSeek Artificial Intelligence Co., Ltd.')
       expect(appInfo.copyright).toBe(`Copyright © ${new Date().getFullYear()} DeepSeek Harness`)
       if (platform === 'win32') {
+        // 即使打包机存在更新配置，未签名版也不能携带线上策略或启用定时检查。
+        expect(config.extraMetadata).toHaveProperty('dshUpdatesDisabled', true)
+        expect(config.extraMetadata).not.toHaveProperty('dshMandatoryUpdatePolicy')
         expect(expandMacro(config.nsis.uninstallDisplayName, null, appInfo, {}, false)).toBe('DeepSeek Harness')
         expect(config.nsis.installerLanguages).toEqual(readInstallerLocales().map(locale => locale.id))
       }

@@ -51,11 +51,16 @@ export function desktopTargetBuildPaths(target, environment = process.env) {
     throw new Error('desktop package: DSH_DESKTOP_PACKAGE_CACHE_DIR must be a nonempty absolute directory')
   }
   const root = join(BUILD_ROOT, 'targets', target)
+  // 图形工具按启动时间分目录，避免覆盖正在运行的免安装版。仅接受时间戳，禁止传入任意路径。
+  const buildId = environment.DSH_TK_BUILD_ID
+  if (buildId !== undefined && !/^\d{8}-\d{6}$/u.test(buildId)) {
+    throw new Error('desktop package: DSH_TK_BUILD_ID must use YYYYMMDD-HHMMSS')
+  }
   const packed = join(root, 'packed')
   return {
     root,
     artifacts: join(root, 'artifacts'),
-    unsignedArtifacts: join(root, 'unsigned-artifacts'),
+    unsignedArtifacts: buildId === undefined ? join(root, 'unsigned-artifacts') : join(root, 'tk-builds', buildId),
     unnotarizedArtifacts: join(root, 'unnotarized-artifacts'),
     runtime: join(root, 'runtime'),
     packageSet: join(root, 'package-set'),

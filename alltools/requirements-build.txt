@@ -1,0 +1,8 @@
+# 仅用于将 Tk 工具本身打包为单文件程序，源码运行只需要 Python 标准库。
+altgraph==0.17.5
+packaging==26.4
+pefile==2023.2.7
+pyinstaller==6.16.0
+pyinstaller-hooks-contrib==2026.11
+pywin32-ctypes==0.2.3
+setuptools==84.2.1

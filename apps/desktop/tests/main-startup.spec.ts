@@ -287,6 +287,8 @@ const harness = await vi.hoisted(async () => {
     get dialogShown() { return dialogShown }, get quitCompleted() { return quitCompleted },
     get policyBlocked() { return policyBlocked },
     packageChannel: undefined as string | undefined,
+    // 模拟由未签名安装包写入的开关，其他用例保持默认更新行为。
+    updatesDisabled: false,
     get embeddedPolicy() { return embeddedPolicy },
     set embeddedPolicy(value: unknown) { embeddedPolicy = value },
     nextNavigation() { navigated = deferred(); return navigated.promise },
@@ -322,6 +324,7 @@ const harness = await vi.hoisted(async () => {
       navigated = deferred(); dialogShown = deferred(); quitCompleted = deferred()
       policyBlocked = deferred()
       harness.packageChannel = undefined
+      harness.updatesDisabled = false
       embeddedPolicy = undefined
       fileDrag.install.mockReset()
       fileDrag.dispose.mockReset().mockResolvedValue(undefined)
@@ -376,7 +379,7 @@ vi.mock('node:fs/promises', async (importOriginal) => {
   return { ...original, readFile: vi.fn((path: Parameters<typeof original.readFile>[0], encoding?: 'utf8') => {
     if (path === join('desktop-test-app', 'package.json')) {
       return Promise.resolve(JSON.stringify({ dshDesktopAppId: 'com.deepseek.dsh', dshMandatoryUpdatePolicy: harness.embeddedPolicy,
-        dshDesktopUpdateChannel: harness.packageChannel }))
+        dshDesktopUpdateChannel: harness.packageChannel, dshUpdatesDisabled: harness.updatesDisabled }))
     }
     return encoding === undefined ? original.readFile(path) : original.readFile(path, encoding)
   }) }
@@ -1032,6 +1035,21 @@ describe('desktop main startup', () => {
     const expected = JSON.parse(readFileSync(new URL('./expected/policy-login-en.json', import.meta.url), 'utf8')) as Record<string, string[]>
     expect(messages).toEqual(expected.disabled)
     expect(harness.updateDownload).not.toHaveBeenCalled()
+  })
+
+  // 即使构建机残留策略地址，也不能在启动、聚焦或唤醒时向更新服务发出请求。
+  it('omits update checks and the menu command for unsigned Windows packages', async () => {
+    harness.updatesDisabled = true
+    harness.embeddedPolicy = { origin: 'https://policy.example.com', allowedPageOrigins: ['https://downloads.example.com'] }
+    const request = vi.fn<typeof fetch>()
+    vi.stubGlobal('fetch', request)
+    await readyForUpdate()
+    harness.windows[0]!.emit('focus')
+    harness.powerMonitor.emit('resume')
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(request).not.toHaveBeenCalled()
+    expect(harness.updateCheck).not.toHaveBeenCalled()
+    expect(applicationMenuItems().some(item => item.label === en.checkUpdatesMenu)).toBe(false)
   })
 
   it('checks updates from the application menu without offering disabled test authentication', async () => {

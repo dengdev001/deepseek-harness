@@ -1,0 +1,6 @@
+# 生成的 Windows 工具和 Python 缓存不提交到仓库。
+/HarnessBuilder.exe
+/HarnessBuilder-Portable.zip
+/__pycache__/
+/build/
+/*.spec

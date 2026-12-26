@@ -11,6 +11,16 @@ import {
 } from '../scripts/desktop-build-paths.mjs'
 
 describe('desktop build paths', () => {
+  // 图形工具不得覆盖当前使用的免安装目录，也不能让外部传入的路径跳出目标目录。
+  it('isolates unsigned Tk builds without changing the CLI output', () => {
+    const normal = desktopTargetBuildPaths('win-x64', {})
+    const local = desktopTargetBuildPaths('win-x64', { DSH_TK_BUILD_ID: '20261226-153900' })
+    expect(normal.unsignedArtifacts).toBe(join(normal.root, 'unsigned-artifacts'))
+    expect(local.unsignedArtifacts).toBe(join(normal.root, 'tk-builds', '20261226-153900'))
+    expect(local.artifacts).toBe(normal.artifacts)
+    expect(() => desktopTargetBuildPaths('win-x64', { DSH_TK_BUILD_ID: '../old' })).toThrow('DSH_TK_BUILD_ID')
+  })
+
   it('isolates every mutable build directory by complete target', () => {
     const arm64 = desktopTargetBuildPaths('mac-arm64')
     const x64 = desktopTargetBuildPaths('mac-x64')
