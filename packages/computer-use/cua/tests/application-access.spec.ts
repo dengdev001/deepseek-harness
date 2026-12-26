@@ -75,6 +75,38 @@ async function setup(
   return { ctx, owner, agent: owner.agent, answer, access, client, ...permissions }
 }
 
+// 临时允许只归当前句柄，普通入口再次选择同一个应用时仍要征求授权。
+it('limits desktop consent to live handles and honors a later denial', async () => {
+  const f = await setup('Always deny')
+  const temporary = new ApplicationAccess(f.ctx, { store: f.store, desktopConsent: true })
+  await temporary.select(f.agent, f.client, handle, identity, signal)
+  await expect(temporary.run(f.client, handle, signal, async () => 'read')).resolves.toBe('read')
+  expect(f.answer).not.toHaveBeenCalled()
+  expect(f.grants()).toEqual([])
+  const record = await f.store.withState(signal, ({ state }) => state.applications[identity.id])
+  expect(record?.sessions).toEqual({})
+  const normal = new NativeClient(f.ctx, nativeConfig, unusedConnector)
+  await expect(f.access.select(f.agent, normal, handle, identity, signal)).rejects.toThrow('APP_ACCESS_DENIED')
+  await expect(temporary.run(f.client, handle, signal, async () => 'read')).rejects.toThrow('APP_ACCESS_REVOKED')
+  expect(f.answer).toHaveBeenCalledOnce()
+})
+
+// 用户的显式拒绝优先于启动时的预授权，不能重新弹窗或自动恢复。
+it.each(['session', 'persistent'])('respects a stored %s denial in desktop consent mode', async scope => {
+  const f = await setup()
+  // 单次拒绝不会保存，这里直接构造权限库支持的两类已保存拒绝记录。
+  await f.store.withState(signal, transaction => transaction.save({ migrated: true, applications: {
+    [identity.id]: {
+      revoked: 0,
+      ...(scope === 'persistent' ? { alwaysDeny: identity } : {}),
+      sessions: scope === 'session' ? { [f.agent.id]: { identity, decision: 'deny', revision: 1 } } : {},
+    },
+  } }))
+  const temporary = new ApplicationAccess(f.ctx, { store: f.store, desktopConsent: true })
+  await expect(temporary.select(f.agent, f.client, handle, identity, signal)).rejects.toThrow('APP_ACCESS_DENIED')
+  expect(f.answer).not.toHaveBeenCalled()
+})
+
 it('learns permission attributes across observations without requiring a common attribute in the first and last', async () => {
   const f = await setup('Always allow')
   const launcher = alias('a', { 'windows.aumid': ['Example.App'] })

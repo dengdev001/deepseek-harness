@@ -27,6 +27,8 @@ export const ApplicationAuthorizationResult = z.object({
 /** Application consent uses one profile store, including conversation-scoped decisions. */
 export interface AccessOptions {
   store: CuaPermissionStore
+  /** 用户通过桌面专用入口授予本次运行的操作权限，不持久化为应用授权。 */
+  desktopConsent?: boolean
   /** Optional blocking-prompt timeout in milliseconds; absent waits indefinitely. */
   approvalTimeoutMs?: number | undefined
   /** The native provider runs on macOS, so the first-use notice points to its system permissions. */
@@ -36,7 +38,8 @@ interface Selection {
   identity: CuaApplicationGrant
   sessionId: Agent['id']
   revoked: number
-  revision: number
+  /** 临时授权用 null 标记，仅存在于当前进程的句柄中，不占用会话授权版本号。 */
+  revision: number | null
   lifetime: AbortController
 }
 interface ClientSelections {
@@ -224,11 +227,13 @@ export class ApplicationAccess {
   async confirmFirstUse(agent: Agent, signal: AbortSignal): Promise<boolean> {
     signal.throwIfAborted()
     this.lifetime.signal.throwIfAborted()
-    if (agent.session.header.origin === 'subagent' || this.firstUseDismissed()) return false
+    if (this.options.desktopConsent || agent.session.header.origin === 'subagent' || this.firstUseDismissed()) return false
     const questions = this.ctx.get('userQuestions')
     if (questions === undefined || this.ctx.get('cuaInputPreference') === undefined) return false
     const completed = await this.options.store.withState(AbortSignal.any([signal, this.lifetime.signal]), ({ state }) =>
-      state.firstUseDismissed === true || Object.keys(state.applications).length > 0)
+      // 临时授权只留下身份属性，普通启动仍需正常显示首次使用说明。
+      state.firstUseDismissed === true || Object.values(state.applications).some(app =>
+        app.always !== undefined || app.alwaysDeny !== undefined || Object.keys(app.sessions).length > 0))
     if (completed) {
       this.firstUseGate.abort(FIRST_USE_DISMISSED)
       return false
@@ -348,6 +353,12 @@ export class ApplicationAccess {
         const saved = allowSavedGrants && app.always !== undefined
         const decision = app.sessions[sessionId]
         if (!saved && decision?.decision === 'deny') throw this.denied(identity)
+        // 明确拒绝和已有的会话决定优先。只记录用于识别同一应用的属性，不写入允许决定。
+        if (this.options.desktopConsent && !saved && decision === undefined) {
+          requireOpenClient()
+          await this.save(transaction, identity.id, app, observation)
+          return { authorized: { revoked: app.revoked, revision: null } }
+        }
         if (!saved && decision?.decision !== 'allow') {
           return {
             revision: decision?.revision,
@@ -596,8 +607,10 @@ export class ApplicationAccess {
   private permitted(selection: Selection, app: ApplicationPermission | undefined): app is ApplicationPermission {
     if (app === undefined || app.alwaysDeny !== undefined) return false
     const session = app.sessions[selection.sessionId]
-    return !selection.lifetime.signal.aborted && app.revoked === selection.revoked
-      && session?.decision === 'allow' && session.revision === selection.revision
+    // 每次派发都重新检查撤销和拒绝，临时句柄遇到新的会话决定时也必须失效。
+    if (selection.lifetime.signal.aborted || app.revoked !== selection.revoked) return false
+    if (selection.revision === null) return this.options.desktopConsent === true && session === undefined
+    return session?.decision === 'allow' && session.revision === selection.revision
   }
   private denied(identity: CuaApplicationGrant): NativeError {
     return new NativeError('APP_ACCESS_DENIED', `User denied access to "${identity.name}". Do not use another tool to bypass this decision.`)

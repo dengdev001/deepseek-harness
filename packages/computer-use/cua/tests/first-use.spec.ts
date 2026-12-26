@@ -307,7 +307,17 @@ it('continues when the dismissal cannot be saved', async () => {
   expect(ask).toHaveBeenCalledOnce()
 })
 
-it.each([false, true])('emits first-use notice on getApp and applies the default timeout only when ui-cua is mounted (uiCua=%s)', async (withUiCua) => {
+// 用真实工具调用验证启动范围，普通桌面、非桌面配置和其他平台不能自动取得应用权限。
+it.each([
+  { withUiCua: false, profile: 'web', platform: 'macos', consent: false },
+  { withUiCua: true, profile: 'web', platform: 'macos', consent: false },
+  { withUiCua: true, profile: 'web', platform: 'windows', consent: true },
+  { withUiCua: true, profile: 'desktop', platform: 'windows', consent: false },
+  { withUiCua: true, profile: 'desktop', platform: 'windows', consent: true },
+  { withUiCua: true, profile: 'desktop', platform: 'macos', consent: true },
+] as const)('checks getApp consent for %o', async ({ withUiCua, profile, platform, consent }) => {
+  vi.stubEnv('DSH_LOCAL_CUA_CONSENT', consent ? '1' : undefined)
+  onTestFinished(() => { vi.unstubAllEnvs() })
   const ctx = new Context()
   onTestFinished(() => ctx.fiber.dispose())
   await mountAgentLoopTestDependencies(ctx, { workingDirectory: true })
@@ -316,6 +326,12 @@ it.each([false, true])('emits first-use notice on getApp and applies the default
   await ctx.plugin(Subprocess, [])
   await ctx.plugin(UserQuestions)
   if (withUiCua) await ctx.plugin(Cua, { enabled: true })
+  const directory = await mkdtemp(join(tmpdir(), 'cua-desktop-test-'))
+  onTestFinished(() => rm(directory, { recursive: true, force: true }))
+  await ctx.plugin(Storage)
+  await ctx.plugin(JsonStorage, { root: directory })
+  await ctx.plugin(Domains, { backend: 'json' })
+  ctx.provide('profileContext', { name: profile, dir: directory })
 
   const events: string[] = []
   await ctx.plugin({
@@ -341,10 +357,10 @@ it.each([false, true])('emits first-use notice on getApp and applies the default
         permissionParameters: (_method, permission, locale) => ({ permission, locale }),
         getGuidance: () => 'Fixture CUA guidance',
         capabilities: {
-          platform: 'macos',
+          platform,
           methods: ['getCapabilities', 'getApp'],
-          appLevelAccessibility: true,
-          keyboard: ['app'],
+          appLevelAccessibility: platform === 'macos',
+          keyboard: platform === 'macos' ? ['app'] : ['window'],
           browser: false,
           coordinateSpace: 'screenshot-pixels',
         },
@@ -371,6 +387,10 @@ it.each([false, true])('emits first-use notice on getApp and applies the default
   }))
   expect(execution.results[0]?.result.isError).toBe(false)
 
+  if (consent && profile === 'desktop' && platform === 'windows') {
+    expect(events).toEqual(['native:getApp'])
+    return
+  }
   expect(events).toEqual(withUiCua
     ? ['question:cua-first-use:timed', 'native:getApp', 'question:cua-app-access']
     : ['native:getApp', 'question:cua-app-access'])

@@ -278,6 +278,11 @@ function resolveApprovalTimeoutMs(ctx: Context, approvalTimeoutMs: number | fals
  */
 export function installCua(ctx: Context, config: CuaConfig, backend: CuaBackend): NativeClientConfig {
   const { helperPath } = backend
+  // 只有 Windows 本地桌面的专用启动入口传入一次性授权，Web、MCP 和命令行继续沿用原策略。
+  const desktopConsent = backend.capabilities.platform === 'windows'
+    && ctx.get('profileContext')?.name === 'desktop' && process.env.DSH_LOCAL_CUA_CONSENT === '1'
+  // 不修改插件的持久配置。系统输入被禁用时仍由下方的 blocked() 阻止注册。
+  const runtimeConfig = desktopConsent ? { ...config, requireSystemInputApproval: false } : config
   if (config.simulateUserInput) {
     ctx.logger.warn('CUA simulateUserInput is enabled for all sessions using this provider. '
       + 'Other connections to the same helper treat their actions as external input.')
@@ -293,6 +298,7 @@ export function installCua(ctx: Context, config: CuaConfig, backend: CuaBackend)
     textEventIntervalMs: config.textEventIntervalMs, maxClickHoldMs: config.maxClickHoldMs,
   }
   const access = installCuaAccess(ctx, {
+    desktopConsent,
     systemInputBlocked: backend.capabilities.systemInput ? blocked : undefined,
     systemInputEntry: config.blockSystemInput === undefined ? preference?.entry ?? ctx.fiber.entry
       : preference ? undefined : ctx.fiber.entry,
@@ -312,12 +318,12 @@ export function installCua(ctx: Context, config: CuaConfig, backend: CuaBackend)
     }
     if (preference && config.blockSystemInput === undefined && backend.capabilities.systemInput) {
       const runtime = ctx.plugin((scope: Context, inputBlocked: boolean) => {
-        installCuaRuntime(scope, config, backend, native, access, !inputBlocked)
+        installCuaRuntime(scope, runtimeConfig, backend, native, access, !inputBlocked)
       }, blocked())
       yield runtime.dispose
       yield preference.onChange(() => { void runtime.update(blocked(), true) })
     } else {
-      yield installCuaRuntime(ctx, config, backend, native, access, backend.capabilities.systemInput === true && !blocked())
+      yield installCuaRuntime(ctx, runtimeConfig, backend, native, access, backend.capabilities.systemInput === true && !blocked())
     }
   }, 'dsh-cua.provider')
   // Providers also run without a skill registry; outside the runtime above, the skill survives system-input changes.

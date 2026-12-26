@@ -70,6 +70,8 @@ The Web conversation shows each `cua` call as a short action label, whether the 
 <a id="permission-controls"></a>
 ### Permission controls
 
+On Windows, the [local desktop launcher](../../../alltools/README.md) grants application and system input consent for the lifetime of that desktop process. A normal launch keeps the interactive flow below. Stored denials and system restrictions still apply.
+
 The application approval card includes a **Risks** tag. Hover over it, focus it with the keyboard, or tap it to read a formatted card about background access to approved apps, each app’s automation rules and possible account restrictions, and stopping through DeepSeek Harness. Moving the pointer onto the card keeps it readable and selectable.
 
 On the Computer Use detail page, permission cards use the shared settings-card material (`--dsw-radius-lg` with `--dsw-alias-settings-card-fill` and `--dsw-alias-settings-card-stroke`), while component rows and source facts keep l3 borders, with 32px gaps between sections. Application badges retain their l1 borders.
