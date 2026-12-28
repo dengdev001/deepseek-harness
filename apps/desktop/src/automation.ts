@@ -5,6 +5,11 @@ import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
+/** 验证来自沙箱页面的管理请求外层对象；内层字段按具体命令检查。 */
+function isMemoryRequest(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && 'action' in value
+}
+
 export class DesktopAutomation {
   private worker: ChildProcess | undefined
   private window: BrowserWindow | undefined
@@ -26,6 +31,11 @@ export class DesktopAutomation {
   }
 
 
+  /** 插件设置页只读写两个开关，记忆正文和数据库凭据仅供独立管理窗口处理。 */
+  preferences(environment: NodeJS.ProcessEnv, change?: { key: 'learn' | 'recall'; value: boolean }): Promise<unknown> {
+    return this.manage(environment, change ? { action: 'setPreference', ...change } : { action: 'preferences' })
+  }
+
   /** 从原应用菜单打开插件页；只向本地页面的顶层框架提供有限的管理命令。 */
   open(environment: NodeJS.ProcessEnv): void {
     if (this.window) {
@@ -42,9 +52,12 @@ export class DesktopAutomation {
     this.window = win
     win.removeMenu()
     win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
-    win.webContents.on('will-navigate', event => event.preventDefault())
-    ipcMain.handle('harness:memory', async (event, request) => {
+    // 管理窗口只允许本地初始页面，防止导航后的第三方页面继承记忆通道。
+    win.webContents.on('will-navigate', (event) => { event.preventDefault() })
+    ipcMain.handle('harness:memory', async (event, request: unknown) => {
       if (event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame) throw new Error('无权访问记忆')
+      // 沙箱输入只按动作提取允许的字段。子进程再按各自的业务范围检查摘要与设置值。
+      if (!isMemoryRequest(request)) throw new Error('无效的记忆管理请求')
       const { action } = request
       if (action === 'skills') {
         this.skills(environment)
@@ -58,8 +71,13 @@ export class DesktopAutomation {
         if (!selected) return null
         return this.manage(environment, { action, path: selected })
       }
-      if (action === 'detail' || action === 'delete') {
-        if (!Number.isSafeInteger(request.id) || request.id <= 0) throw new Error('记录编号无效')
+      if (action === 'detail' || action === 'delete' || action === 'saveNote') {
+        if (typeof request.id !== 'number' || !Number.isSafeInteger(request.id) || request.id <= 0) throw new Error('记录编号无效')
+        // 只允许修改摘要、类型和启用状态，归属目录与原文始终由数据库决定。
+        if (action === 'saveNote') {
+          return this.manage(environment, { action, id: request.id, category: request.category,
+            content: request.content, enabled: request.enabled })
+        }
         if (action === 'delete') {
           const answer = await dialog.showMessageBox(win, { type: 'warning', message: '删除所选记忆？',
             detail: '将删除这条记录及其独占的附件。已有的导出包仍可用于恢复。', buttons: ['取消', '删除记忆'], cancelId: 0, defaultId: 0 })
@@ -68,7 +86,7 @@ export class DesktopAutomation {
         return this.manage(environment, { action, id: request.id })
       }
       if (action === 'configure') return this.manage(environment, { action, password: request.password })
-      if (action === 'list') return this.manage(environment, { action, query: request.query, before: request.before, trace: request.trace })
+      if (action === 'list') return this.manage(environment, { action, query: request.query, before: request.before, trace: request.trace, notesOnly: request.notesOnly })
       throw new Error('未知操作')
     })
     win.once('closed', () => {
@@ -86,16 +104,25 @@ export class DesktopAutomation {
         cwd: directory, env: { ...environment, ...this.environment }, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'],
       })
       let response = ''
-      child.stdout.setEncoding('utf8').on('data', chunk => { response += chunk })
+      child.stdout.setEncoding('utf8').on('data', (chunk: string) => { response += chunk })
       child.once('error', reject)
       child.stdin.on('error', reject)
-      child.once('close', code => {
+      child.once('close', (code) => {
         try {
-          if (code !== 0) throw new Error('记忆服务退出，代码 ' + code)
-          const reply = JSON.parse(response)
-          if (!reply.ok) throw new Error(reply.error)
-          resolve(reply.data)
-        } catch (error) { reject(error) }
+          if (code !== 0) throw new Error('记忆服务退出，代码 ' + String(code))
+          // 单次请求只能返回一份带明确成功标记的结果，协议出错时保留用户当前的输入。
+          const reply: unknown = JSON.parse(response)
+          if (reply && typeof reply === 'object' && 'ok' in reply) {
+            if (reply.ok === true && 'data' in reply) {
+              resolve(reply.data)
+              return
+            }
+            if (reply.ok === false && 'error' in reply && typeof reply.error === 'string') throw new Error(reply.error)
+          }
+          throw new Error('记忆服务返回的数据格式无效')
+        } catch (error) {
+          reject(error instanceof Error ? error : new Error('无法读取记忆服务的结果', { cause: error }))
+        }
       })
       child.stdin.end(JSON.stringify(request), 'utf8')
     })
@@ -109,8 +136,8 @@ export class DesktopAutomation {
         cwd: directory, env: { ...environment, ...this.environment }, windowsHide: true, stdio: ['pipe', 'ignore', 'inherit'],
       })
       this.worker = child
-      child.on('error', error => console.error('桌面技能面板', error.message))
-      child.stdin.on('error', error => console.error('桌面技能管道', error.message))
+      child.on('error', (error) => { console.error('桌面技能面板', error.message) })
+      child.stdin.on('error', (error) => { console.error('桌面技能管道', error.message) })
       child.once('close', () => { if (this.worker === child) this.worker = undefined })
     }
     this.worker.stdin?.write('show\n')

@@ -20,6 +20,10 @@ try {
     Invoke-Git @('read-tree','HEAD')
     Invoke-Git @('add','-u','--','.')
     Invoke-Git @('add','--','apps/desktop/automation','apps/desktop/src/automation.ts')
+    # 预览必须包含新建且尚未提交的内置记忆设置页，避免遗漏同路径新增冲突。
+    Invoke-Git @('add','--','packages/client/ui-plugin-manager/src/client/LongTermMemory.tsx',
+        'packages/client/ui-plugin-manager/src/client/LongTermMemory.module.css',
+        'packages/client/ui-plugin-manager/src/client/memory-locales.ts')
     if (Test-Path -LiteralPath (Join-Path $root 'alltools')) { Invoke-Git @('add','--','alltools') }
     $tree = Invoke-Git @('write-tree')
     $preview = Invoke-Git @('commit-tree',$tree,'-p','HEAD','-m','Temporary ZBrain upstream merge preview')

@@ -14,6 +14,7 @@ import desktop
 import journal
 import archive
 import manager
+import recall_cases
 
 
 def check_mcp(db, root, env):
@@ -25,6 +26,11 @@ def check_mcp(db, root, env):
         {"id":3,"method":"tools/call","params":{"name":"memory_remember","arguments":{
             "name":"核对收据","data":{"amount":79.95,"city":"苏州","api_key":"should-not-persist"}}}},
         {"id":4,"method":"tools/call","params":{"name":"memory_search","arguments":{"query":"苏州"}}},
+        # 模型提交的建议必须在本机复核。非法摘要应将同一业务写入一起回滚。
+        {"id":5,"method":"tools/call","params":{"name":"memory_remember","arguments":{
+            "name":"供应商对账","data":{"amount":40},"category":"流程","summary":"对账前先比对入库单"}}},
+        {"id":6,"method":"tools/call","params":{"name":"memory_remember","arguments":{
+            "name":"禁止留下的孤立记录","data":{},"category":"结论","summary":"记住密码 abc"}}},
     ]
     frames = "".join(json.dumps({"jsonrpc":"2.0",**req})+"\n" for req in requests)
     result = subprocess.run([env["ZBRAIN_DESKTOP_PYTHON"],"-I",str(Path(env["ZBRAIN_DESKTOP_DIR"])/"entry.py"),"mcp"],input=frames,capture_output=True,
@@ -34,6 +40,9 @@ def check_mcp(db, root, env):
     event = int(replies[3]["content"][0]["text"])
     assert any(r["id"]==event for r in json.loads(replies[4]["content"][0]["text"]))
     assert db.detail(event)["body"]["data"]["amount"] == 79.95 and not db.search("should-not-persist")
+    proposal = db.detail(int(replies[5]["content"][0]["text"]))["note"]
+    assert proposal["category"] == "流程" and not proposal["enabled"]
+    assert replies[6]["isError"] and not db.search("禁止留下的孤立记录")
 
 
 def check_observer(db, root, env):
@@ -71,6 +80,9 @@ def check_observer(db, root, env):
         journal.ingest(db,inbox)
         assert db.search("ZBrain offline purchase record",kind="会话 · user/message")
         assert db.search("ZBrain offline receipt",kind="会话 · assistant/message")
+        # 注入的历史上下文要有会话事件可查，但不得重新作为用户偏好学习。
+        assert len(db.search("核对青竹编号", notes_only=True)) == 1
+        assert db.search("先核实当前状态和权限",kind="会话 · user/message")
 
 
 def check_archive(db):
@@ -102,6 +114,10 @@ def check_archive(db):
                 result = archive.import_memory(other,bundle)
                 assert result["records"] == totals["records"] and result["attachments"] == totals["attachments"] > 0
                 assert archive.import_memory(other,bundle)["skipped"] == totals["records"]
+                # 导入包可恢复摘要，不能替另一台电脑同意把摘要自动发给模型。
+                imported = other.search("核对青竹编号", notes_only=True)
+                assert len(imported) == 1 and imported[0]["status"] == "已停用"
+                assert db.search("核对青竹编号", notes_only=True)[0]["status"] == "可召回"
                 for memory in (db,other):
                     hit = memory.search("年度结算原件", kind="会话附件")[0]
                     assert memory.detail(hit["id"])["image"] == "年度结算原件".encode()
@@ -165,6 +181,7 @@ def run(db, target):
     operation = db.detail(native[0]["id"])["body"]["event"]["data"]["operationId"]
     for phase in ("submitted", "returned"):
         assert db.search(operation, trace=native[0]["trace"], kind="会话 · cua/"+phase), phase
+    recall_cases.run(db)
     check_observer(db,root,env)
     check_mcp(db,root,env)
     check_archive(db)

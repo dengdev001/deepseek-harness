@@ -7,6 +7,8 @@ from pathlib import Path
 from uuid import UUID
 from zipfile import ZIP_DEFLATED, BadZipFile, ZipFile
 
+import notes
+
 FORMAT = {"format": "deepseek-harness-memory", "version": 1}
 DIGEST = re.compile(r"[0-9a-f]{64}")
 
@@ -22,8 +24,11 @@ def export_memory(db, destination):
             c.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
             archive.writestr("manifest.json", json.dumps(FORMAT))
             with c.cursor(name="memory_events") as rows, archive.open("events.jsonl", "w", force_zip64=True) as stream:
-                rows.execute("""SELECT id,memory_id,occurred_at,trace,app,kind,body,searchable,blob
-                                FROM events ORDER BY id""")
+                # 保留可读摘要和范围。设备开关、向量和召回许可不随备份传播。
+                rows.execute("""SELECT e.id,e.memory_id,e.occurred_at,e.trace,e.app,e.kind,e.body,e.searchable,e.blob,
+                                CASE WHEN n.event_id IS NOT NULL THEN json_build_object(
+                                    'category',n.category,'content',n.content,'workspace',n.workspace) END AS note
+                                FROM events e LEFT JOIN recall_notes n ON n.event_id=e.id ORDER BY e.id""")
                 for row in rows:
                     stream.write((json.dumps(row, default=str, separators=(",", ":")) + "\n").encode("ascii"))
                     records += 1
@@ -102,6 +107,10 @@ def import_memory(db, source):
                     VALUES (%s,%s,%s,%s,%s,%s::json,%s,%s) RETURNING id""",
                     (uid,row["occurred_at"],UUID(row["trace"]),row["app"],row["kind"],
                      json.dumps(body),row["searchable"],digest)).fetchone()
+                # 兼容无摘要的旧版记忆包。导入的摘要必须经本机用户复核后再启用。
+                note = row.get("note")
+                if note is not None:
+                    notes.save(c, local["id"], note["category"], note["content"], note["workspace"], False)
                 ids[original] = local["id"]
                 added += 1
         if names != expected:

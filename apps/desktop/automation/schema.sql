@@ -55,3 +55,21 @@ CREATE UNIQUE INDEX IF NOT EXISTS events_memory_id ON events(memory_id);
 -- 原生操作没有 Harness 会话序号；首次落库即分配负序号，重放时复用首次接收凭证。
 CREATE TABLE IF NOT EXISTS native_receipts(receipt uuid PRIMARY KEY, seq bigint GENERATED ALWAYS AS IDENTITY UNIQUE);
 INSERT INTO migrations(version) VALUES (3) ON CONFLICT DO NOTHING;
+
+-- 每条整理结果依附一条原始记录。删除原文一并移除摘要，修正摘要不改写历史或附件。
+CREATE TABLE IF NOT EXISTS recall_notes(
+    event_id bigint PRIMARY KEY REFERENCES events(id) ON DELETE CASCADE,
+    category text NOT NULL CHECK(category IN ('偏好','约定','结论','流程')),
+    workspace text NOT NULL, topic text NOT NULL, content text NOT NULL,
+    enabled boolean NOT NULL, changed_at timestamptz NOT NULL, expires_at timestamptz,
+    terms text[] NOT NULL, embedding public.vector(384)
+);
+-- 同一工作区、同一类别与主题只保留一个生效版本；其他版本仍可在管理页查看。
+CREATE UNIQUE INDEX IF NOT EXISTS recall_current ON recall_notes(workspace,category,topic) WHERE enabled;
+CREATE INDEX IF NOT EXISTS recall_pending ON recall_notes(event_id) WHERE enabled AND embedding IS NULL;
+-- 本机开关不随记忆包迁移，导入别人的备份无法修改本机的召回策略。
+CREATE TABLE IF NOT EXISTS recall_settings(
+    singleton boolean PRIMARY KEY CHECK(singleton), learn boolean NOT NULL, recall boolean NOT NULL
+);
+INSERT INTO recall_settings VALUES(true,true,true) ON CONFLICT DO NOTHING;
+INSERT INTO migrations(version) VALUES (4) ON CONFLICT DO NOTHING;

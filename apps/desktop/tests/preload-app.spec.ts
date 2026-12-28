@@ -24,6 +24,21 @@ beforeEach(() => {
 })
 afterEach(() => { document.body.replaceChildren(); vi.unstubAllGlobals(); vi.restoreAllMocks(); vi.clearAllMocks(); vi.resetModules() })
 
+// 仅受信的 Windows x64 主页面能打开管理页或更改开关，不向其直接暴露历史内容读写接口。
+it('exposes only memory settings and the manager launcher on Windows x64', async () => {
+  vi.stubGlobal('process', { ...process, platform: 'win32', arch: 'x64', isMainFrame: true })
+  vi.stubGlobal('location', new URL('dsh-app://app/index.html'))
+  await import('../src/preload-app.ts')
+  const api = electron.contextBridge.exposeInMainWorld.mock.calls.find(([name]) => name === 'dshDesktop')?.[1] as DshDesktopProductApi
+  expect(Object.keys(api.memory!).sort()).toEqual(['change', 'open', 'read'])
+  await api.memory!.read()
+  await api.memory!.change('learn', false)
+  await api.memory!.open()
+  expect(electron.ipcRenderer.invoke.mock.calls).toEqual([
+    [DESKTOP_IPC.memoryPreferences], [DESKTOP_IPC.memoryChange, 'learn', false], [DESKTOP_IPC.memoryOpen],
+  ])
+})
+
 it('reads only native login API-key presence through the onboarding bridge', async () => {
   vi.stubGlobal('location', new URL('dsh-app://app/'))
   electron.ipcRenderer.invoke.mockResolvedValueOnce(true)

@@ -1,12 +1,14 @@
 """预装插件的后台任务。父 Host 关闭管道即停止本次订阅，归档、向量索引及排程各自推进。"""
 import ctypes
 import json
+import os
 import sys
 from threading import Event, Thread
 
 import credentials
 import control_pipe
 import journal
+import notes
 from memory import Memory
 
 
@@ -14,19 +16,46 @@ def run():
     """数据库断线期间，事件仍在收件箱。下次连接成功后迁移并消费尚未提交的事件。"""
     stopped = Event()
 
-    def parent_pipe():
-        """父进程正常退出或意外断开均产生 EOF。"""
-        while not stopped.wait(0.25):
-            if control_pipe.available() is None:
-                stopped.set()
+    unavailable = Event()
+    database = None
+    encoder = None
 
+    def parent_pipe():
+        """宿主每个请求都有独立编号。只读已到达的管道数据，避免阻塞 Windows 的原生库加载。"""
+        pending = bytearray()
+        while not stopped.wait(0.04):
+            count = control_pipe.available()
+            if count is None:
+                stopped.set()
+                return
+            # 数据库尚未连接时也要排空管道，否则宿主关闭后未读数据会遮住 EOF。
+            if count:
+                pending.extend(os.read(sys.stdin.fileno(), count))
+            if database is not None or unavailable.is_set():
+                while b"\n" in pending:
+                    line, _, pending = pending.partition(b"\n")
+                    request = json.loads(line)
+                    try:
+                        if database is None:
+                            raise ConnectionError("数据库正在重连")
+                        matches = notes.recall(database, request["workspace"], request["query"], encoder)
+                        reply = {"id":request["id"], "matches":matches}
+                    except Exception as error:
+                        report("自动召回", error)
+                        reply = {"id":request["id"], "failed":True}
+                    try:
+                        print(json.dumps(reply), flush=True)
+                    except BrokenPipeError:
+                        stopped.set()
+                        return
 
     def report(label, error):
         """只输出错误类别；会话内容、连接串和参数留在本地存储中。"""
         print(f"{label}: {type(error).__name__}", file=sys.stderr, flush=True)
 
     def index(db, encoder_type, install):
-        """模型准备和索引失败可独立重试，避免影响原文入库。"""
+        """模型准备和索引失败可独立重试。召回与索引共享一个只读推理会话。"""
+        nonlocal encoder
         while not stopped.is_set():
             try:
                 install()
@@ -85,6 +114,9 @@ def run():
             if not ready:
                 db = Memory(password=credentials.load())
                 db.initialize()
+                # 快速重启时优先归档上次退出前的陈述，让新会话首轮也能查到。
+                journal.ingest(db)
+                database = db
                 # Windows 加载 UIA 和 ONNX 的原生 DLL 时须顺序初始化，避免两个加载线程互相等待。
                 import desktop
                 from runtime import Runtime
@@ -95,5 +127,6 @@ def run():
             if not journal.ingest(db):
                 stopped.wait(1)
         except Exception as error:
+            unavailable.set()
             report("记忆收件箱", error)
             stopped.wait(5)

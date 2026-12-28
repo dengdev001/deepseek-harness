@@ -17,6 +17,14 @@ import { createSharedTextureClientExport } from './shared-texture/preload.ts'
 function createProductApi(): DshDesktopProductApi {
   return {
     protocolVersion: 1,
+    // 只向装有插件的桌面主页面提供受限操作，管理页仍使用独立的沙箱和 IPC 校验。
+    ...process.platform === 'win32' && process.arch === 'x64' ? {
+      memory: {
+        read: () => ipcRenderer.invoke(DESKTOP_IPC.memoryPreferences),
+        change: (key, value) => ipcRenderer.invoke(DESKTOP_IPC.memoryChange, key, value),
+        open: () => ipcRenderer.invoke(DESKTOP_IPC.memoryOpen),
+      },
+    } : {},
     fileActions: {
       save: request => ipcRenderer.invoke(DESKTOP_IPC.fileSave, request) as Promise<FileSaveResult>,
       readClipboardImage: url => ipcRenderer.invoke(DESKTOP_IPC.clipboardImageRead, url) as

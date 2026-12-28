@@ -2,7 +2,7 @@
 - insert:
     - id: harness-long-term-memory
       name: ./journal.cjs
-      config: { worker: true }
+      config: { worker: true, recallTimeoutMs: 1500 }
     - id: long-term-memory-tools
       name: '@deepseek-ai/dsh-mcp-client'
       config:

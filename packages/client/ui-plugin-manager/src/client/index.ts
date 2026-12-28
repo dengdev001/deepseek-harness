@@ -25,6 +25,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-api-remote-access/client'
 // Type-only: the ctx.remote Context merge and the forwarded-event key face.
 import type {} from '@deepseek-ai/dsh-api-remotes/client'
+import { registerLongTermMemory } from './LongTermMemory.tsx'
 import { installPluginReference } from './plugin-reference.ts'
 // Type-only: the forwarded events' own declaration (`$on`'s key face resolves
 // through the owning package's client-safe types subpath).
@@ -132,6 +133,8 @@ export function apply(ctx: ClientContext): void {
   }, BundleFeaturePreview), 'ui-plugin-manager: detail preview')
   const t = ctx.locale.bind(NS)
   installPluginReference(ctx, t)
+  // Windows 桌面桥存在时才贡献本机记忆页，沿用内置插件的搜索与详情布局。
+  registerLongTermMemory(ctx)
   const controller = new PluginManagerController(ctx)
   ctx.effect(() => () => { controller.dispose() }, 'ui-plugin-manager: controller')
   ctx.provide('pluginChanges', { bundle: packageName => controller.observeChanges(packageName) })

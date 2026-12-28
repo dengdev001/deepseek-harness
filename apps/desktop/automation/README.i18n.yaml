@@ -3,14 +3,17 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write apps/desktop/automation/README.md
 /deepseek-harness-long-term-memory-plugin:
-  en: e5b87f564665c2cf
-  zh: d591d7f4a90ceb67
+  en: 5d2d843ab8b85b00
+  zh: b1892d5c48483b2b
+/deepseek-harness-long-term-memory-plugin/organize-and-recall:
+  en: 8285a37ad4d6015a
+  zh: 3dc6b2fbbec08bd8
 /deepseek-harness-long-term-memory-plugin/browse-and-transfer-memories:
   en: b36922a065a6392b
   zh: 89a34d3d9e5df94c
 /deepseek-harness-long-term-memory-plugin/data-and-runtime:
-  en: ed73d1f2d916535f
-  zh: 6ca72579836a5b55
+  en: 8e095116a2f93648
+  zh: f2ad86adf27a5a0e
 /deepseek-harness-long-term-memory-plugin/build-and-verify:
-  en: d92879507ef98bf8
-  zh: d1fefed42d5e0f29
+  en: 89e7a850de1f0e2e
+  zh: 05b049c0c966f3d3

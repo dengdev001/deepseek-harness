@@ -31,7 +31,7 @@ class Memory:
             c.execute("SELECT pg_advisory_xact_lock(1820532101)")
             # 已完成迁移时只读版本号，日常管理请求无需再次对事件表申请 DDL 锁。
             if c.execute("SELECT to_regclass('zbrain_desktop.migrations') AS table_name").fetchone()["table_name"]:
-                if c.execute("SELECT 1 FROM migrations WHERE version=3").fetchone():
+                if c.execute("SELECT 1 FROM migrations WHERE version=4").fetchone():
                     return
             c.execute(Path(__file__).with_name("schema.sql").read_text(encoding="utf-8"))
 
@@ -132,7 +132,7 @@ class Memory:
                 c.execute("INSERT INTO jobs VALUES (%s,%s,%s,'queued',%s)", (child, row["skill"], due, row["repeat_seconds"]))
                 self.write(c, child, app, "任务排程", dict(previous=str(job), due=due.isoformat(), skill=str(row["skill"])))
 
-    def search(self, query="", vector=None, trace=None, before=None, limit=100, kind=None):
+    def search(self, query="", vector=None, trace=None, before=None, limit=100, kind=None, notes_only=False):
         """可分页回看整条时间线；关键字按字面匹配，语义模式按每个事件最接近的段落排序。"""
         filters, params = [], []
         if trace:
@@ -144,9 +144,11 @@ class Memory:
         if kind:
             filters.append("e.kind=%s")
             params.append(kind)
+        if notes_only:
+            filters.append("n.event_id IS NOT NULL")
         if query and vector is None:
-            filters.append("strpos(lower(e.searchable),lower(%s))>0")
-            params.append(query)
+            filters.append("(strpos(lower(n.content),lower(%s))>0 OR strpos(lower(e.searchable),lower(%s))>0)")
+            params.extend((query,query))
         where = " WHERE " + " AND ".join(filters) if filters else ""
         order = " ORDER BY e.id DESC"
         join = ""
@@ -156,14 +158,24 @@ class Memory:
             params.insert(0, str(vector))
             order = " ORDER BY p.distance,e.id DESC"
         with self.connect() as c:
-            return c.execute("SELECT e.id,e.trace,e.app,e.kind,e.occurred_at,e.blob,left(e.searchable,230) AS preview FROM events e" +
+            # 列表优先展示摘要与实时状态。原始事件正文仍由详情接口提供。
+            return c.execute("""SELECT e.id,e.trace,e.app,e.kind,e.occurred_at,e.blob,n.category,
+                                CASE WHEN n.event_id IS NULL THEN NULL WHEN NOT n.enabled THEN '已停用'
+                                     WHEN n.expires_at<=now() THEN '已过期' ELSE '可召回' END AS status,
+                                left(coalesce(n.content,e.searchable),230) AS preview
+                                FROM events e LEFT JOIN recall_notes n ON n.event_id=e.id""" +
                              join + where + order + " LIMIT %s", (*params, limit)).fetchall()
 
     def detail(self, event_id):
         """按需加载完整记录，列表滚动时不读取历史图片。"""
         with self.connect() as c:
-            return c.execute("""SELECT e.*,b.body AS image,b.mime FROM events e LEFT JOIN blobs b ON e.blob=b.digest
-                                WHERE e.id=%s""", (event_id,)).fetchone()
+            return c.execute("""SELECT e.*,b.body AS image,b.mime,
+                                CASE WHEN n.event_id IS NOT NULL THEN json_build_object(
+                                'content',n.content,'category',n.category,'workspace',n.workspace,
+                                'enabled',n.enabled,'changed_at',n.changed_at,'expires_at',n.expires_at,
+                                'expired',n.expires_at<=now()) END AS note
+                                FROM events e LEFT JOIN blobs b ON e.blob=b.digest
+                                LEFT JOIN recall_notes n ON n.event_id=e.id WHERE e.id=%s""", (event_id,)).fetchone()
 
     def attach(self, trace, app, path):
         """用户显式关联的文件按原始字节保存，UTF-8 文本同时参与全文和向量检索。"""
@@ -182,6 +194,14 @@ class Memory:
     def index_one(self, encoder):
         """原文先入库，后台分段建索引。事务失败自动回滚，下次可以继续。"""
         with self.connect() as c:
+            # 新摘要优先于整库原文，修正后重新编码。行锁保证较旧的向量不会覆盖刚保存的修订。
+            note = c.execute("""SELECT event_id,content FROM recall_notes WHERE enabled AND embedding IS NULL
+                                AND (expires_at IS NULL OR expires_at>now()) ORDER BY event_id
+                                FOR UPDATE SKIP LOCKED LIMIT 1""").fetchone()
+            if note:
+                c.execute("UPDATE recall_notes SET embedding=%s::vector WHERE event_id=%s",
+                          (str(encoder.query(note["content"])),note["event_id"]))
+                return True
             row = c.execute("""SELECT id,searchable FROM events WHERE NOT indexed ORDER BY id
                                FOR UPDATE SKIP LOCKED LIMIT 1""").fetchone()
             if not row:

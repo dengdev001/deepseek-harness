@@ -12,8 +12,6 @@ The CUA provider owns `ctx.cuaAccess` for system-permission status, explicit sys
 
 Host plugins observe CUA operations through the [`cua/*` events](#cua-events). `cua/operation-submit` carries a `CuaOperationSubmitEvent` for each native request of an operation: `sessionId` and `method` name the Session and the operation; `target` names the application that consent admitted and, when the arguments name one, the provider-issued window; `useSystemInput` reports the input route of the operations that accept it; its `finished` Promise resolves when the native request settles, whether it succeeded, failed or was cancelled, and carries the window that a successful `activate` or `show` reports. `cua/operation-prepare` carries a `CuaOperationPrepareEvent` for each request that passed the native helper's checks, while the event has a listener: the operation, the window it names, and its pointer, key or text input. The helper waits for the listeners only before pointer input; the text of `typeText` and `paste` reaches every listener and can contain secrets.
 
-When a Host plugin subscribes to `cua/operation-history`, it receives each parsed `CuaOperation` with its method and parameters before authorization, followed by the result or error. The `operationId` links these stages with any submit and prepare events. The [Windows x64 memory plugin](../../apps/desktop/automation/README.md) uses this ID to group operations within a session.
-
 | Permission type | Meaning |
 |---|---|
 | `CuaApplicationId`, `CuaApplicationGrant` | A platform-provided application identity and its displayed saved decision. |

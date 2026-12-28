@@ -5,6 +5,7 @@ import sys
 
 import credentials
 import journal
+import notes
 from archive import export_memory, import_memory
 from memory import Memory
 
@@ -12,9 +13,34 @@ from memory import Memory
 def handle(db, request):
     """分页列表省略大字段；详情按需取原文。删除和 ZIP 读写仅由 Electron 用户界面调用。"""
     action = request["action"]
+    if action in ("preferences", "setPreference"):
+        # 一次只更新一个开关。前端收到的是数据库实际返回的值，不用本地缓存推断状态。
+        with db.connect() as c:
+            if action == "setPreference":
+                key, value = request["key"], request["value"]
+                if key not in ("learn", "recall") or type(value) is not bool:
+                    raise ValueError("长期记忆设置无效。")
+                c.execute("""UPDATE recall_settings SET learn=CASE WHEN %s='learn' THEN %s ELSE learn END,
+                             recall=CASE WHEN %s='recall' THEN %s ELSE recall END WHERE singleton""",
+                          (key, value, key, value))
+            return c.execute("SELECT learn,recall FROM recall_settings WHERE singleton").fetchone()
+    if action == "saveNote":
+        # 摘要始终与原文关联。导入和模型建议需用户在此明确启用，工作目录不能由渲染器重写。
+        event_id = int(request["id"])
+        with db.connect() as c:
+            source = c.execute("""SELECT e.body,n.workspace FROM events e
+                LEFT JOIN recall_notes n ON n.event_id=e.id WHERE e.id=%s FOR UPDATE OF e""",(event_id,)).fetchone()
+            if not source:
+                raise ValueError("原始记录已删除，请刷新列表。")
+            workspace = source["workspace"]
+            if workspace is None:
+                body = source["body"]
+                workspace = body.get("workspace","") if isinstance(body,dict) else ""
+            notes.save(c, event_id, request["category"], request["content"], workspace, request["enabled"])
+        return True
     if action == "list":
         return db.search(query=request.get("query", ""), trace=request.get("trace") or None,
-                         before=request.get("before"), limit=51)
+                         before=request.get("before"), limit=51, notes_only=request.get("notesOnly") is True)
     if action == "export":
         while journal.ingest(db, wait=True):
             pass
@@ -27,7 +53,7 @@ def handle(db, request):
         row = db.detail(int(request["id"]))
         if not row:
             raise ValueError("记录已删除，请刷新列表")
-        detail = {key: row[key] for key in ("id","trace","kind","app","occurred_at","body","blob","mime")}
+        detail = {key: row[key] for key in ("id","trace","kind","app","occurred_at","body","blob","mime","note")}
         if row["image"] is not None:
             detail["bytes"] = len(row["image"])
             if row["mime"] in ("image/png", "image/jpeg", "image/webp", "image/gif"):

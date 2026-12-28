@@ -8,6 +8,8 @@ from pathlib import Path
 from uuid import NAMESPACE_URL, UUID, uuid5
 from psycopg.types.json import Jsonb
 
+import notes
+
 DIGEST = re.compile(r"sha256:([0-9a-f]{64})")
 
 
@@ -93,7 +95,12 @@ def ingest(db, folder=None, wait=False):
                                  ON CONFLICT DO NOTHING RETURNING seq""",origin).fetchone()
             if claim:
                 note = {"session":session,"sequence":origin[1],"event":event}
+                # 以 Host 解析的目录定位项目，绝不读取消息正文中声称的目录。
+                if packet.get("workspace"):
+                    note["workspace"] = packet["workspace"]
                 event_id = db.write(c, trace, "Harness", "会话 · "+event["type"], note)
+                if event["type"] == "user/message":
+                    notes.learn(c, event_id, event["data"], packet.get("workspace"), event["time"])
                 c.execute("UPDATE events SET occurred_at=to_timestamp(%s) WHERE id=%s", (event["time"]/1000, event_id))
                 for digest, ref in dict(references(event)).items():
                     c.execute("""INSERT INTO pending_files(trace,seq,digest,source_home,ref)

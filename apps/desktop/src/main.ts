@@ -952,6 +952,22 @@ async function main(): Promise<void> {
     return owner
   }
   installFileActions(assertMainApplication, () => hostUrl)
+  // 主窗口使用和应用菜单相同的管理入口。只有受信页面可以读取或改变本机召回策略。
+  if (automation) {
+    ipcMain.handle(DESKTOP_IPC.memoryOpen, (event) => {
+      assertMainApplication(event)
+      automation.open(hostEnvironment)
+    })
+    ipcMain.handle(DESKTOP_IPC.memoryPreferences, (event) => {
+      assertMainApplication(event)
+      return automation.preferences(hostEnvironment)
+    })
+    ipcMain.handle(DESKTOP_IPC.memoryChange, (event, key: unknown, value: unknown) => {
+      assertMainApplication(event)
+      if ((key !== 'learn' && key !== 'recall') || typeof value !== 'boolean') throw new Error('长期记忆设置无效')
+      return automation.preferences(hostEnvironment, { key, value })
+    })
+  }
   ipcMain.on(PLATFORM_IPC.bootstrap, (event) => {
     try { event.returnValue = platformView.bootstrap(event) }
     catch { event.returnValue = null }
@@ -1354,7 +1370,7 @@ async function main(): Promise<void> {
     { type: 'separator' },
     shortcuts.settingsMenuItem(currentDesktopLocale().messages.settingsMenu,
       enteredWorkspace && !isMandatory(), () => { focusPrimaryWindow() }),
-    ...automation ? [{ label: currentDesktopLocale().id === 'zh-CN' ? '长期记忆' : 'Long-term memory',
+    ...automation ? [{ label: currentDesktopLocale().messages.memoryMenu,
       click: () => { automation.open(hostEnvironment) } }] : [],
     { type: 'separator' },
     ...updatesEnabled ? [{ label: currentDesktopLocale().messages.checkUpdatesMenu, click: () => { void openUpdatePrompt(true) } }] : [],

@@ -27,6 +27,10 @@ export const DESKTOP_IPC = {
   browserAcquire: 'dsh-desktop:browser-acquire',
   browserRelease: 'dsh-desktop:browser-release',
   browserOpenRequested: 'dsh-desktop:browser-open-requested',
+  // 仅主窗口可读取两项自动化开关或打开独立管理页，不在此通道传输原始记忆。
+  memoryPreferences: 'dsh-desktop:memory-preferences',
+  memoryChange: 'dsh-desktop:memory-change',
+  memoryOpen: 'dsh-desktop:memory-open',
   directoryPick: 'dsh-desktop:directory-pick',
   fileDragPrepare: 'dsh-desktop:file-drag-prepare',
   fileDragCancel: 'dsh-desktop:file-drag-cancel',
@@ -98,6 +102,15 @@ export interface DesktopUpdatePresentation {
 
 /** Product documents cannot supply update versions, package URLs, or installation authorization. */
 export interface DshDesktopProductApi {
+  /** Windows x64 预装插件仅对本机工作区暴露这三个操作。 */
+  readonly memory?: {
+    /** 读取本机已经持久化的开关值。 */
+    read(): Promise<{ learn: boolean; recall: boolean }>
+    /** 只写入用户刚切换的设置，返回提交成功后的两个开关值。 */
+    change(key: 'learn' | 'recall', value: boolean): Promise<{ learn: boolean; recall: boolean }>
+    /** 打开或聚焦原有记忆管理窗口。 */
+    open(): Promise<void>
+  }
   readonly fileActions: DesktopFileActions
   readonly protocolVersion: 1
   readonly browser: DesktopBrowserBridge

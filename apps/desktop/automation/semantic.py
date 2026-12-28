@@ -1,6 +1,7 @@
 """使用固定版本的多语句向量模型，首次下载后在本机编码。模型文件不进入 Git。"""
 import hashlib
 import os
+import sys
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from urllib.request import urlopen
@@ -37,7 +38,7 @@ def install():
                 path.replace(dest)
                 break
             except (OSError, ValueError) as error:
-                print(f"{host} 模型下载失败：{error}", flush=True)
+                print(f"{host} 模型下载失败：{error}", file=sys.stderr, flush=True)
                 if host.endswith("huggingface.co"):
                     raise
             finally:

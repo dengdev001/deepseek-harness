@@ -12,8 +12,6 @@ CUA provider 通过 `ctx.cuaAccess` 提供系统权限状态、用户主动申�
 
 Host 插件通过 [`cua/*` 事件](#cua-events)观察 CUA 的操作。`cua/operation-submit` 为每次操作的原生请求携带一个 `CuaOperationSubmitEvent`：`sessionId` 和 `method` 标识会话和操作；`target` 标识授权放行的应用，参数指定窗口时还包含提供方签发的窗口；`useSystemInput` 报告支持该选项的操作所用的输入方式；`finished` 在原生请求结束时兑现，无论成功、失败还是取消，并带出成功的 `activate` 或 `show` 报告的窗口。该事件有监听器时，`cua/operation-prepare` 为每个通过原生 helper 检查的请求携带 `CuaOperationPrepareEvent`：操作、它指定的窗口，以及它的指针、按键或文本输入。helper 只在发送指针输入之前等待监听器；`typeText` 和 `paste` 的文本会交给每个监听器，其中可能包含机密。
 
-Host 插件订阅 `cua/operation-history` 后，会在授权前收到每个已解析的 `CuaOperation` 的方法和参数，随后收到结果或错误。`operationId` 将这几个阶段与实际发生的提交和准备事件关联起来。[Windows x64 长期记忆插件](../../apps/desktop/automation/README.zh.md)使用此编号将同一会话中的操作分组。
-
 | 权限类型 | 含义 |
 |---|---|
 | `CuaApplicationId`、`CuaApplicationGrant` | 平台提供的应用身份，以及显示给用户的已保存决定。 |

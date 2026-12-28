@@ -126,6 +126,27 @@ function declare(slots: SlotRegistry): () => void {
 }
 
 describe('ui-plugin-manager browser plugin', () => {
+  // 用真实插槽注册表验证桌面入口只出现一次，翻译随语言切换；普通浏览器不显示本机插件。
+  it.each([true, false])('registers memory in the built-in list only with a desktop bridge (%s)', async (desktop) => {
+    const b = await bench()
+    const removeRoot = declare(b.slots)
+    const read = vi.fn()
+    if (desktop) {
+      vi.stubGlobal('dshDesktop', { memory: { read, change: vi.fn(), open: vi.fn() } })
+      onTestFinished(() => { vi.unstubAllGlobals() })
+    }
+    await b.ctx.plugin({ inject: [...inject], apply }).await()
+    const entries = b.slots.entries('plugins.item').filter(entry => entry.options.id === 'long-term-memory')
+    expect(entries).toHaveLength(desktop ? 1 : 0)
+    if (desktop) {
+      expect(resolveSlotLabel(entries[0]!.options.label)).toBe('长期记忆')
+      b.locale.setLocale('en')
+      expect(resolveSlotLabel(entries[0]!.options.label)).toBe('Long-term memory')
+    }
+    expect(read).not.toHaveBeenCalled()
+    removeRoot()
+  })
+
   it('preserves workspace selection when leaving Plugins, closes contributed tab pages, and releases its panel observer', async () => {
     const b = await bench()
     const removeRoot = declare(b.slots)
