@@ -10,7 +10,7 @@ import type { CuaApplicationId } from './application-types.ts'
 import type { NativePrepare } from './native-client.ts'
 import type { ActionResult, AppsResult, CapabilitiesResult, HoverResult, SystemInputRequest, ShowResult, WindowsResult } from './protocol.ts'
 
-declare module '@deepseek-ai/dsh-llm' {
+declare module '@deepseek-ai/dsh-llm/types' {
   interface MessageSourceMap {
     'cua-held-inputs': { kind: 'cua-held-inputs' } & Extract<ContextFormed, { form: 'notice' }>
     'cua-inputs-released': { kind: 'cua-inputs-released' } & Extract<ContextFormed, { form: 'notice' }>
@@ -85,6 +85,22 @@ export interface CuaOperationPrepareEvent {
   readonly input?: CuaOperationInput
 }
 
+/** 会话和原生操作之间的历史记录，供记忆插件按操作编号关联请求和结果。 */
+export interface CuaOperationHistoryEvent {
+  /** 发起操作的 Agent 所属会话。 */
+  sessionId: Agent['id']
+  /** 发起这组操作的工具调用编号。 */
+  callId: string
+  /** 同一次操作从请求到完成共用的编号。 */
+  operationId: string
+  /** 这次操作调用的原生方法。 */
+  method: CuaOperation['method']
+  /** 标识此条记录对应请求、成功返回或失败。 */
+  phase: 'requested' | 'returned' | 'failed'
+  /** 与阶段对应的请求参数、结果或错误，截图结果带有附件引用。 */
+  data: JsonValue | CuaOperation['params'] | { data: string; attachment: ImageAttachmentRef }
+}
+
 declare module '@deepseek-ai/cordis' {
   interface Events {
     /**
@@ -93,10 +109,7 @@ declare module '@deepseek-ai/cordis' {
      * @param event - 会话编号、工具调用编号、操作编号、方法、阶段及该阶段的参数、结果或错误。
      * @mode parallel
      */
-    'cua/operation-history'(event: {
-      sessionId: Agent['id']; callId: string; operationId: string; method: CuaOperation['method'];
-      phase: 'requested' | 'returned' | 'failed'; data: JsonValue | CuaOperation['params'] | { data: string; attachment: ImageAttachmentRef }
-    }): void | Promise<void>
+    'cua/operation-history'(event: CuaOperationHistoryEvent): void | Promise<void>
     /**
      * An Agent's CUA operation is submitted to the native client, inside or outside a turn; the native helper then
      * validates it and resolves its target. Emitted once for each Agent-submitted native operation, after application

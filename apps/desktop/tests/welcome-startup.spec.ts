@@ -70,6 +70,8 @@ vi.mock('electron', () => ({
     setAppLogsPath: vi.fn(),
     getPreferredSystemLanguages: () => ['en-US'],
     on: (name: string, callback: (...args: unknown[]) => void) => { state.appListeners.set(name, callback) },
+    // 欢迎流程只验证启动和切换窗口，允许桌面插件登记退出时的一次性清理回调。
+    once: vi.fn(),
     quit: state.quit,
     exit: vi.fn(),
   },
@@ -123,6 +125,10 @@ vi.mock('../src/project-manager.ts', () => ({ DesktopProjectManager: class {
   applyRelease = vi.fn(async () => {})
   canRecoverProfile = vi.fn(() => true)
 } }))
+// 欢迎页使用虚拟应用目录。Windows 场景隔离本机记忆插件，避免读取实际安装目录的依赖清单。
+vi.mock('../src/automation.ts', () => ({
+  DesktopAutomation: class { environment = {}; stop = vi.fn() },
+}))
 vi.mock('../src/host-process.ts', () => ({
   DesktopHostProcess: class {
     start = state.startHost
